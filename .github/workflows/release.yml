@@ -34,8 +34,10 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Setup Rust
+      - name: Setup Rust & MinGW target
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
 
       - name: Install MinGW-w64 (GCC)
         run: choco install mingw --no-progress -y
@@ -46,10 +48,10 @@ jobs:
           npm ci
           npm run build
 
-      - name: Build Rust FFI for Windows
+      - name: Build Rust FFI for Windows (GNU)
         if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
         working-directory: third_party/asic-rs
-        run: cargo build --release -p asic-rs-ffi
+        run: cargo build --release --target x86_64-pc-windows-gnu -p asic-rs-ffi
 
       - name: Build Windows EXE
         shell: pwsh
@@ -69,20 +71,38 @@ jobs:
               break
             }
           }
-          $rustTargetDir = Join-Path $PWD "third_party\asic-rs\target\release"
-          if (Test-Path $rustTargetDir) {
-            $env:CGO_LDFLAGS = "-L$rustTargetDir"
-            $env:LIBRARY_PATH = $rustTargetDir
-            $env:PATH = "$rustTargetDir;$env:PATH"
+
+          $gnuTargetDir = Join-Path $PWD "third_party\asic-rs\target\x86_64-pc-windows-gnu\release"
+          $goLibDir = Join-Path $PWD "third_party\asic-rs\go\asic_go\lib"
+          New-Item -ItemType Directory -Path bin,$goLibDir -Force | Out-Null
+
+          $dllPath = Join-Path $gnuTargetDir "asic_rs_ffi.dll"
+          $impLibPath = Join-Path $gnuTargetDir "libasic_rs_ffi.dll.a"
+          if (Test-Path $dllPath) {
+            Copy-Item $dllPath -Destination (Join-Path $goLibDir "asic_rs_ffi.dll") -Force
+            Copy-Item $dllPath -Destination (Join-Path $PWD "bin\asic_rs_ffi.dll") -Force
           }
-          New-Item -ItemType Directory -Path bin -Force | Out-Null
+          if (Test-Path $impLibPath) {
+            Copy-Item $impLibPath -Destination (Join-Path $goLibDir "libasic_rs_ffi.dll.a") -Force
+          }
+
+          $libDirs = @($goLibDir, $gnuTargetDir) | Where-Object { Test-Path $_ }
+          if ($libDirs.Count -gt 0) {
+            $lFlags = ($libDirs | ForEach-Object { "-L`"$_`"" }) -join " "
+            $env:CGO_LDFLAGS = "$lFlags -lstdc++ -ladvapi32 -luser32 -lpsapi -lshell32 -lbcrypt -lws2_32 -luserenv -lntdll"
+            $env:LIBRARY_PATH = ($libDirs -join ";")
+            $env:PATH = (($libDirs + @($env:PATH)) -join ";")
+          }
+
           go build -trimpath -tags "production" -ldflags="-s -w -H=windowsgui" -o bin\asic-monitor.exe .
 
       - name: Upload Windows EXE artifact
         uses: actions/upload-artifact@v4
         with:
           name: windows-exe
-          path: bin/asic-monitor.exe
+          path: |
+            bin/asic-monitor.exe
+            bin/asic_rs_ffi.dll
 
   build-android-apk:
     runs-on: ubuntu-latest
@@ -223,4 +243,5 @@ jobs:
           generate_release_notes: true
           files: |
             release_assets/windows-exe/asic-monitor.exe
+            release_assets/windows-exe/asic_rs_ffi.dll
             release_assets/android-apk/asic-monitor-android-arm64-signed.apk
