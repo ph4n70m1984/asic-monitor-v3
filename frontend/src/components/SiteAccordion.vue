@@ -24,6 +24,7 @@ export interface MinerView {
   is_alarm: boolean
   is_hot: boolean
   online: boolean
+  last_error?: string
 }
 
 export interface SiteGroupView {
@@ -75,6 +76,7 @@ const emit = defineEmits<{
   (e: 'remove-worker', siteId: string, worker: string): void
   (e: 'toggle-select', ip: string): void
   (e: 'select-site-all', ips: string[]): void
+  (e: 'inspect-miner', miner: MinerView): void
 }>()
 
 const expanded = ref(props.defaultExpanded ?? true)
@@ -328,16 +330,17 @@ const getHardwareBadges = (m: MinerView): {
       <div
         v-for="m in visibleMiners"
         :key="`${m.site_id}-${m.worker}-${m.ip}`"
-        class="px-3.5 py-2.5 flex items-center justify-between gap-2 transition"
+        @click="emit('inspect-miner', m)"
+        class="px-3.5 py-2.5 flex items-center justify-between gap-2 transition cursor-pointer"
         :class="[
           !m.online
-            ? (theme === 'light' ? 'bg-red-50/90' : 'bg-red-950/35')
+            ? (theme === 'light' ? 'bg-red-50/90 hover:bg-red-100/70' : 'bg-red-950/35 hover:bg-red-950/50')
             : m.is_alarm
-              ? (theme === 'light' ? 'bg-red-50/60' : 'bg-red-950/20')
+              ? (theme === 'light' ? 'bg-red-50/60 hover:bg-red-100/50' : 'bg-red-950/20 hover:bg-red-950/35')
               : (theme === 'light' ? 'hover:bg-slate-50' : 'hover:bg-[#222429]')
         ]"
       >
-        <!-- Иконка + Имя воркера (основа) + Цветные бейджи Производителя и Модели -->
+        <!-- Иконка + Имя воркера + Бейджи Производителя / Модели / Платы / Ошибки -->
         <div class="flex items-center gap-2 min-w-0 flex-1">
           <svg
             class="w-4 h-4 shrink-0"
@@ -352,41 +355,61 @@ const getHardwareBadges = (m: MinerView): {
             <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
           </svg>
 
-          <div class="flex items-center gap-1.5 min-w-0 flex-1 flex-wrap">
-            <span
-              class="font-extrabold text-[15px] leading-tight shrink-0"
-              :title="`Последний IP: ${m.ip}`"
-              :class="!m.online
-                ? (theme === 'light' ? 'text-red-800' : 'text-red-300')
-                : (theme === 'light' ? 'text-slate-900' : 'text-zinc-100')"
-            >
-              {{ m.worker || m.ip }}
-            </span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+              <span
+                class="font-extrabold text-[15px] leading-tight shrink-0"
+                :title="`IP: ${m.ip} (нажмите для подробностей)`"
+                :class="!m.online
+                  ? (theme === 'light' ? 'text-red-800' : 'text-red-300')
+                  : (theme === 'light' ? 'text-slate-900' : 'text-zinc-100')"
+              >
+                {{ m.worker || m.ip }}
+              </span>
 
-            <!-- Бадж производителя -->
-            <span
-              v-if="getHardwareBadges(m).brand"
-              class="px-2 py-0.5 rounded-lg border text-[11px] font-extrabold leading-tight whitespace-nowrap"
-              :class="getHardwareBadges(m).brandType === 'whatsminer'
-                ? (theme === 'light' ? 'bg-sky-100 text-sky-900 border-sky-200' : 'bg-sky-500/20 text-sky-300 border-sky-500/30')
-                : getHardwareBadges(m).brandType === 'antminer'
-                  ? (theme === 'light' ? 'bg-amber-100 text-amber-900 border-amber-200' : 'bg-amber-500/20 text-amber-300 border-amber-500/30')
-                  : (theme === 'light' ? 'bg-slate-100 text-slate-700 border-slate-200' : 'bg-zinc-800 text-zinc-300 border-zinc-700')"
-            >
-              {{ getHardwareBadges(m).brand }}
-            </span>
+              <!-- Бадж производителя -->
+              <span
+                v-if="getHardwareBadges(m).brand"
+                class="px-2 py-0.5 rounded-lg border text-[11px] font-extrabold leading-tight whitespace-nowrap"
+                :class="getHardwareBadges(m).brandType === 'whatsminer'
+                  ? (theme === 'light' ? 'bg-sky-100 text-sky-900 border-sky-200' : 'bg-sky-500/20 text-sky-300 border-sky-500/30')
+                  : getHardwareBadges(m).brandType === 'antminer'
+                    ? (theme === 'light' ? 'bg-amber-100 text-amber-900 border-amber-200' : 'bg-amber-500/20 text-amber-300 border-amber-500/30')
+                    : (theme === 'light' ? 'bg-slate-100 text-slate-700 border-slate-200' : 'bg-zinc-800 text-zinc-300 border-zinc-700')"
+              >
+                {{ getHardwareBadges(m).brand }}
+              </span>
 
-            <!-- Бадж модели / прошивки -->
-            <span
-              v-if="getHardwareBadges(m).modelLabel"
-              class="px-2 py-0.5 rounded-lg border text-[11px] font-extrabold leading-tight truncate max-w-[130px]"
-              :title="getHardwareBadges(m).modelLabel"
-              :class="getHardwareBadges(m).isVnish
-                ? (theme === 'light' ? 'bg-emerald-100 text-emerald-900 border-emerald-200' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30')
-                : (theme === 'light' ? 'bg-indigo-100 text-indigo-900 border-indigo-200' : 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30')"
+              <!-- Бадж модели / прошивки -->
+              <span
+                v-if="getHardwareBadges(m).modelLabel"
+                class="px-2 py-0.5 rounded-lg border text-[11px] font-extrabold leading-tight truncate max-w-[130px]"
+                :title="getHardwareBadges(m).modelLabel"
+                :class="getHardwareBadges(m).isVnish
+                  ? (theme === 'light' ? 'bg-emerald-100 text-emerald-900 border-emerald-200' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30')
+                  : (theme === 'light' ? 'bg-indigo-100 text-indigo-900 border-indigo-200' : 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30')"
+              >
+                {{ getHardwareBadges(m).modelLabel }}
+              </span>
+
+              <!-- Индикатор отвала хешборды (если не все платы в работе) -->
+              <span
+                v-if="m.online && m.total_boards > 0 && m.active_boards < m.total_boards"
+                class="px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-extrabold bg-red-500/15 text-red-500 border-red-500/30 whitespace-nowrap"
+                title="Не все хешборды активны"
+              >
+                {{ m.active_boards }}/{{ m.total_boards }} плат
+              </span>
+            </div>
+
+            <!-- Короткая причина оффлайна прямо в карточке -->
+            <div
+              v-if="!m.online && m.last_error"
+              class="mt-0.5 text-[11px] font-mono truncate opacity-80"
+              :class="theme === 'light' ? 'text-red-700' : 'text-red-300'"
             >
-              {{ getHardwareBadges(m).modelLabel }}
-            </span>
+              {{ m.last_error }}
+            </div>
           </div>
         </div>
 
