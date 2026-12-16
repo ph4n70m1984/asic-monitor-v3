@@ -1,0 +1,195 @@
+{
+  "hashboards": [
+    {
+      "current": {
+        "unit": "A",
+        "value": 59.466562509735965
+      },
+      "efficiency": {
+        "unit": "J/TH",
+        "value": 24.36006310152951
+      },
+      "hashrate": {
+        "unit": "TH/s",
+        "value": 36.44848053006888
+      },
+      "index": 0,
+      "power": {
+        "unit": "W",
+        "value": 889.0357387674567
+      },
+      "serial_number": "HB-PROTO-SIM-b6bdaf86-0",
+      "temperature": {
+        "average": 48.43489937831655,
+        "inlet": 41.257896451539054,
+        "outlet": 55.241942214972724,
+        "unit": "\u00b0C"
+      },
+      "voltage": {
+        "unit": "V",
+        "value": 14.555635532845155
+      }
+    },
+    {
+      "current": {
+        "unit": "A",
+        "value": 58.4492998104455
+      },
+      "efficiency": {
+        "unit": "J/TH",
+        "value": 24.65931702750459
+      },
+      "hashrate": {
+        "unit": "TH/s",
+        "value": 33.618811133184686
+      },
+      "index": 1,
+      "power": {
+        "unit": "W",
+        "value": 848.0138124996449
+      },
+      "serial_number": "HB-PROTO-SIM-b6bdaf86-1",
+      "temperature": {
+        "average": 45.58085180490902,
+        "inlet": 38.73552243664069,
+        "outlet": 54.978843834992624,
+        "unit": "\u00b0C"
+      },
+      "voltage": {
+        "unit": "V",
+        "value": 13.950899775445338
+      }
+    },
+    {
+      "current": {
+        "unit": "A",
+        "value": 55.71583235754505
+      },
+      "efficiency": {
+        "unit": "J/TH",
+        "value": 25.286276331519883
+      },
+      "hashrate": {
+        "unit": "TH/s",
+        "value": 35.78954003202982
+      },
+      "index": 2,
+      "power": {
+        "unit": "W",
+        "value": 823.2936544016345
+      },
+      "serial_number": "HB-PROTO-SIM-b6bdaf86-2",
+      "temperature": {
+        "average": 46.45892698177783,
+        "inlet": 38.642894869829554,
+        "outlet": 55.43768806658174,
+        "unit": "\u00b0C"
+      },
+      "voltage": {
+        "unit": "V",
+        "value": 14.51321581261823
+      }
+    },
+    {
+      "current": {
+        "unit": "A",
+        "value": 56.697755131020855
+      },
+      "efficiency": {
+        "unit": "J/TH",
+        "value": 24.784206267270207
+      },
+      "hashrate": {
+        "unit": "TH/s",
+        "value": 36.166744497811905
+      },
+      "index": 3,
+      "power": {
+        "unit": "W",
+        "value": 889.0038420518491
+      },
+      "serial_number": "HB-PROTO-SIM-b6bdaf86-3",
+      "temperature": {
+        "average": 47.795184450368396,
+        "inlet": 39.25599482703729,
+        "outlet": 53.387135818884865,
+        "unit": "\u00b0C"
+      },
+      "voltage": {
+        "unit": "V",
+        "value": 14.461652906814546
+      }
+    }
+  ],
+  "miner": {
+    "efficiency": {
+      "unit": "J/TH",
+      "value": 24.022422843575338
+    },
+    "hashrate": {
+      "unit": "TH/s",
+      "value": 135.47567610136747
+    },
+    "power": {
+      "unit": "W",
+      "value": 3466.397308943879
+    },
+    "temperature": {
+      "unit": "\u00b0C",
+      "value": 54.138217397149354
+    }
+  },
+  "psus": [
+    {
+      "current": {
+        "input": 7.386563362447679,
+        "output": 122.24137352737911,
+        "unit": "A"
+      },
+      "index": 0,
+      "power": {
+        "input": 1774.4900359549026,
+        "output": 1616.3187995506262,
+        "unit": "W"
+      },
+      "serial_number": "PSU-PROTO-SIM-b6bdaf86-0",
+      "temperature": {
+        "ambient": 30.382706638883114,
+        "average": 37.901950839067965,
+        "hotspot": 45.42119503925281,
+        "unit": "\u00b0C"
+      },
+      "voltage": {
+        "input": 230.96996200756033,
+        "output": 14.072572063943188,
+        "unit": "V"
+      }
+    },
+    {
+      "current": {
+        "input": 7.485816654669241,
+        "output": 114.93642400933221,
+        "unit": "A"
+      },
+      "index": 1,
+      "power": {
+        "input": 1751.847016486352,
+        "output": 1647.885525596383,
+        "unit": "W"
+      },
+      "serial_number": "PSU-PROTO-SIM-b6bdaf86-1",
+      "temperature": {
+        "ambient": 31.196655626732856,
+        "average": 39.03910900041686,
+        "hotspot": 46.88156237410087,
+        "unit": "\u00b0C"
+      },
+      "voltage": {
+        "input": 233.4886910273243,
+        "output": 14.689591787501492,
+        "unit": "V"
+      }
+    }
+  ],
+  "timestamp": "2026-05-27T22:50:24Z"
+}

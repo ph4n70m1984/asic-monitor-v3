@@ -1,0 +1,12 @@
+{
+  "STATUS": [
+    {
+      "Code": 119,
+      "Description": "cgminer 4.11.1",
+      "Msg": "ASC 0 set OK",
+      "STATUS": "S",
+      "When": 1753434997
+    }
+  ],
+  "id": 1
+}

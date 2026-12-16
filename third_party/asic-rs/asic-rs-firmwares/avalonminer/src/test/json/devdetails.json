@@ -1,0 +1,23 @@
+{
+  "DEVDETAILS": [
+    {
+      "DEVDETAILS": 0,
+      "Device Path": "",
+      "Driver": "avalon",
+      "ID": 0,
+      "Kernel": "",
+      "Model": "",
+      "Name": "AVALON"
+    }
+  ],
+  "STATUS": [
+    {
+      "Code": 69,
+      "Description": "cgminer 4.11.1",
+      "Msg": "Device Details",
+      "STATUS": "S",
+      "When": 1753432059
+    }
+  ],
+  "id": 1
+}

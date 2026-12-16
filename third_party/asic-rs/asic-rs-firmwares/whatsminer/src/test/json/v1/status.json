@@ -1,0 +1,10 @@
+{
+  "Code": 131,
+  "Description": "whatsminer v1.4.0",
+  "Msg": {
+    "Firmware Version": "'20220919.15.REL'",
+    "btmineroff": "false"
+  },
+  "STATUS": "S",
+  "When": 1773930539
+}

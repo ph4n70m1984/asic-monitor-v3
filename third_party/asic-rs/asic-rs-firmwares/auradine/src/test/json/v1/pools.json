@@ -1,0 +1,47 @@
+{
+  "POOLS": [
+    {
+      "Accepted": 10,
+      "POOL": 0,
+      "Priority": 0,
+      "Quota": 1,
+      "Rejected": 1,
+      "Status": "Alive",
+      "Stratum Active": true,
+      "URL": "stratum+tcp://btc.viabtc.io:3333",
+      "User": "username.suffix"
+    },
+    {
+      "Accepted": 0,
+      "POOL": 1,
+      "Priority": 1,
+      "Quota": 1,
+      "Rejected": 0,
+      "Status": "Dead",
+      "Stratum Active": false,
+      "URL": "stratum+tcp://stratum.slushpool.com:3333",
+      "User": "username.suffix"
+    },
+    {
+      "Accepted": 0,
+      "POOL": 2,
+      "Priority": 2,
+      "Quota": 1,
+      "Rejected": 0,
+      "Status": "Dead",
+      "Stratum Active": false,
+      "URL": "stratum+tcp://stratum.slushpool.com:3333",
+      "User": "username.suffix"
+    }
+  ],
+  "STATUS": [
+    {
+      "Code": 7,
+      "Description": "GCMiner-0.5-devsbXXX",
+      "Msg": "3 Pool(s)",
+      "STATUS": "S",
+      "When": 1647971699
+    }
+  ],
+  "id": 1
+}

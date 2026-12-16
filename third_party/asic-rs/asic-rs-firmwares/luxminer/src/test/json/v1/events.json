@@ -1,0 +1,86 @@
+{
+  "EVENTS": [
+    {
+      "Code": "NOPIC_PROTECTION",
+      "CreatedAt": "2026-04-08T03:38:27+00:00",
+      "Description": "Miner shutdown due to NOPIC protection.",
+      "DocUrl": "https://docs.luxor.tech/firmware/kb/eventstroubleshooting#nopic-protection",
+      "Target": "MINER"
+    },
+    {
+      "Code": "REBOOT_NOT_HASHING",
+      "CreatedAt": "2026-04-08T03:38:27+00:00",
+      "Description": "Board reboot due to it not hashing.",
+      "DocUrl": "https://docs.luxor.tech/firmware/kb/eventstroubleshooting#reboot-not-hashing",
+      "ID": 0,
+      "Target": "BOARD"
+    },
+    {
+      "Code": "BOARD_ASIC_ENUMERATION_FAILURE",
+      "CreatedAt": "2018-03-09T12:35:52+00:00",
+      "Description": "Board failure due to ASIC enumeration failure.",
+      "DocUrl": "https://docs.luxor.tech/firmware/kb/eventstroubleshooting#board-asic-enumeration-failure",
+      "ID": 2,
+      "Target": "BOARD"
+    },
+    {
+      "Code": "BOARD_ASIC_ENUMERATION_FAILURE",
+      "CreatedAt": "2018-03-09T12:35:53+00:00",
+      "Description": "Board failure due to ASIC enumeration failure.",
+      "DocUrl": "https://docs.luxor.tech/firmware/kb/eventstroubleshooting#board-asic-enumeration-failure",
+      "ID": 1,
+      "Target": "BOARD"
+    },
+    {
+      "Code": "BOARD_ASIC_ENUMERATION_FAILURE",
+      "CreatedAt": "2018-03-09T12:35:53+00:00",
+      "Description": "Board failure due to ASIC enumeration failure.",
+      "DocUrl": "https://docs.luxor.tech/firmware/kb/eventstroubleshooting#board-asic-enumeration-failure",
+      "ID": 0,
+      "Target": "BOARD"
+    },
+    {
+      "Code": "NOPIC_SHUTDOWN",
+      "CreatedAt": "2018-03-09T12:36:26+00:00",
+      "Description": "Board protection activated for this board.",
+      "DocUrl": "https://docs.luxor.tech/firmware/kb/eventstroubleshooting#nopic-shutdown",
+      "ID": 2,
+      "Target": "BOARD"
+    },
+    {
+      "Code": "NOPIC_SHUTDOWN",
+      "CreatedAt": "2018-03-09T12:36:27+00:00",
+      "Description": "Board protection activated for this board.",
+      "DocUrl": "https://docs.luxor.tech/firmware/kb/eventstroubleshooting#nopic-shutdown",
+      "ID": 1,
+      "Target": "BOARD"
+    },
+    {
+      "Code": "NOPIC_SHUTDOWN",
+      "CreatedAt": "2018-03-09T12:36:27+00:00",
+      "Description": "Board protection activated for this board.",
+      "DocUrl": "https://docs.luxor.tech/firmware/kb/eventstroubleshooting#nopic-shutdown",
+      "ID": 0,
+      "Target": "BOARD"
+    },
+    {
+      "Code": "SHUTDOWN_USER",
+      "CreatedAt": "2018-03-09T12:51:53+00:00",
+      "Description": "Board shutdown due to user request.",
+      "DocUrl": "https://docs.luxor.tech/firmware/introduction-to-firmware",
+      "ID": 2,
+      "Severity": "Info",
+      "Target": "BOARD"
+    }
+  ],
+  "STATUS": [
+    {
+      "Code": 357,
+      "Description": "LUXminer 2025.9.8.152528-e04420b4b",
+      "Msg": "Miner Events",
+      "STATUS": "S",
+      "When": 1775756069
+    }
+  ],
+  "id": 1
+}

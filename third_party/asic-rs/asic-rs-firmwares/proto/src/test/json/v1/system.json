@@ -1,0 +1,42 @@
+{
+  "system-info": {
+    "board": "C3",
+    "cb_sn": "PROTO-SIM-b6bdaf86",
+    "hashboard_firmware": {
+      "name": "hashboard-fw",
+      "version": "1.8.0"
+    },
+    "manufacturer": "Proto",
+    "mining_driver_sw": {
+      "name": "mcdd",
+      "version": "1.8.0"
+    },
+    "model": "Rig",
+    "os": {
+      "git_hash": "abc123def456",
+      "hostname": "proto-miner-af86",
+      "name": "ProtoOS",
+      "variant": "release",
+      "version": "1.8.0"
+    },
+    "pool_interface_sw": {
+      "name": "stratum-client",
+      "version": "1.8.0"
+    },
+    "product_name": "Proto Rig",
+    "soc": "STM32MP157F",
+    "sw_update_status": {
+      "current_version": "1.8.0",
+      "status": "current"
+    },
+    "uptime_seconds": 26,
+    "web_dashboard": {
+      "name": "miner-web",
+      "version": "1.8.0"
+    },
+    "web_server": {
+      "name": "miner-api-server",
+      "version": "1.8.0"
+    }
+  }
+}
