@@ -1,0 +1,37 @@
+# Binaries & build outputs
+bin/
+*.exe
+*.dll
+*.so
+*.dylib
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Go
+vendor/
+go.work.sum
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Android / Gradle
+build/android/.gradle/
+build/android/app/build/
+build/android/build/
+build/android/local.properties
+.gradle/
+.idea/
+
+# Rust / Cargo (если third_party/asic-rs внутри репо)
+third_party/asic-rs/target/
+target/
+
+# OS & temporary files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp

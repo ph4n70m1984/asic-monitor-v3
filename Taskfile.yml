@@ -1,0 +1,32 @@
+version: '3'
+
+tasks:
+  generate:
+    cmds:
+      - wails3 generate bindings -d frontend/bindings
+
+  frontend:build:
+    dir: frontend
+    cmds:
+      - npm install
+      - npm run build
+
+  build:windows:
+    deps: [generate, frontend:build]
+    cmds:
+      - wails3 build -o bin/asic-monitor-windows-amd64.exe
+
+  build:linux:
+    deps: [generate, frontend:build]
+    cmds:
+      - wails3 build -o bin/asic-monitor-linux-amd64
+
+  build:darwin:
+    deps: [generate, frontend:build]
+    cmds:
+      - wails3 build -o bin/asic-monitor-macos-universal
+
+  build:android:
+    deps: [generate, frontend:build]
+    cmds:
+      - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-android.ps1

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Camera captures are written here and shared with the camera app via the
+         FileProvider. -->
+    <cache-path name="captures" path="captures/" />
+
+    <!-- Downloaded APK updates saved by Go in getFilesDir()/AsicMonitorV3/updates/ -->
+    <files-path name="updates" path="AsicMonitorV3/updates/" />
+</paths>
