@@ -1,216 +1,219 @@
 name: Build EXE and APK Release
 
 on:
-  push:
-    tags:
-      - 'v*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release tag (e.g. v3.0.1)'
-        required: true
-        default: 'v3.0.1'
+push:
+tags:
+  - 'v*'
+workflow_dispatch:
+inputs:
+  tag:
+    description: 'Release tag (e.g. v3.0.1)'
+    required: true
+    default: 'v3.0.1'
 
 permissions:
-  contents: write
+contents: write
 
 jobs:
-  build-windows-exe:
-    runs-on: windows-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+build-windows-exe:
+runs-on: windows-latest
+steps:
+  - name: Checkout
+    uses: actions/checkout@v4
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.23'
-          cache: true
+  - name: Setup Go
+    uses: actions/setup-go@v5
+    with:
+      go-version: '1.23'
+      cache: true
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+  - name: Setup Node.js
+    uses: actions/setup-node@v4
+    with:
+      node-version: '20'
+      cache: 'npm'
+      cache-dependency-path: frontend/package-lock.json
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+  - name: Setup Rust
+    uses: dtolnay/rust-toolchain@stable
 
-      - name: Install MinGW-w64 (GCC)
-        run: choco install mingw --no-progress -y
+  - name: Install MinGW-w64 (GCC)
+    run: choco install mingw --no-progress -y
 
-      - name: Build Frontend
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
+  - name: Build Frontend
+    working-directory: frontend
+    run: |
+      npm ci
+      npm run build
 
-      - name: Build Rust FFI for Windows
-        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
-        working-directory: third_party/asic-rs
-        run: cargo build --release -p asic-rs --no-default-features
+  - name: Build Rust FFI for Windows
+    if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+    working-directory: third_party/asic-rs
+    run: cargo build --release -p asic-rs --no-default-features
 
-      - name: Build Windows EXE
-        shell: pwsh
-        run: |
-          $env:GOOS = "windows"
-          $env:GOARCH = "amd64"
-          $env:CGO_ENABLED = "1"
-          $gccDirs = @(
-            "C:\ProgramData\mingw64\mingw64\bin",
-            "C:\mingw64\bin",
-            "C:\msys64\mingw64\bin",
-            "C:\msys64\ucrt64\bin"
-          )
-          foreach ($dir in $gccDirs) {
-            if (Test-Path (Join-Path $dir "gcc.exe")) {
-              $env:PATH = "$dir;$env:PATH"
-              break
-            }
-          }
-          $rustTargetDir = Join-Path $PWD "third_party\asic-rs\target\release"
-          if (Test-Path $rustTargetDir) {
-            $env:CGO_LDFLAGS = "-L$rustTargetDir"
-            $env:LIBRARY_PATH = $rustTargetDir
-            $env:PATH = "$rustTargetDir;$env:PATH"
-          }
-          New-Item -ItemType Directory -Path bin -Force | Out-Null
-          go build -trimpath -tags "production" -ldflags="-s -w -H=windowsgui" -o bin\asic-monitor.exe .
+  - name: Build Windows EXE
+    shell: pwsh
+    run: |
+      $env:GOOS = "windows"
+      $env:GOARCH = "amd64"
+      $env:CGO_ENABLED = "1"
+      $gccDirs = @(
+        "C:\ProgramData\mingw64\mingw64\bin",
+        "C:\mingw64\bin",
+        "C:\msys64\mingw64\bin",
+        "C:\msys64\ucrt64\bin"
+      )
+      foreach ($dir in $gccDirs) {
+        if (Test-Path (Join-Path $dir "gcc.exe")) {
+          $env:PATH = "$dir;$env:PATH"
+          break
+        }
+      }
+      $rustTargetDir = Join-Path $PWD "third_party\asic-rs\target\release"
+      if (Test-Path $rustTargetDir) {
+        $env:CGO_LDFLAGS = "-L$rustTargetDir"
+        $env:LIBRARY_PATH = $rustTargetDir
+        $env:PATH = "$rustTargetDir;$env:PATH"
+      }
+      New-Item -ItemType Directory -Path bin -Force | Out-Null
+      go build -trimpath -tags "production" -ldflags="-s -w -H=windowsgui" -o bin\asic-monitor.exe .
 
-      - name: Upload Windows EXE artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-exe
-          path: bin/asic-monitor.exe
+  - name: Upload Windows EXE artifact
+    uses: actions/upload-artifact@v4
+    with:
+      name: windows-exe
+      path: bin/asic-monitor.exe
 
-  build-android-apk:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+build-android-apk:
+runs-on: ubuntu-latest
+steps:
+  - name: Checkout
+    uses: actions/checkout@v4
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.23'
-          cache: true
+  - name: Setup Go
+    uses: actions/setup-go@v5
+    with:
+      go-version: '1.23'
+      cache: true
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-          cache: 'npm'
-          cache-dependency-path: frontend/package-lock.json
+  - name: Setup Node.js
+    uses: actions/setup-node@v4
+    with:
+      node-version: '20'
+      cache: 'npm'
+      cache-dependency-path: frontend/package-lock.json
 
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
+  - name: Setup Java 21
+    uses: actions/setup-java@v4
+    with:
+      distribution: 'temurin'
+      java-version: '21'
 
-      - name: Install Android SDK packages
-        env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
-          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-        run: |
-          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk --licenses >/dev/null || true
-          /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk \
-            "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+  - name: Install Android SDK packages
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    run: |
+      yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk --licenses >/dev/null || true
+      /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk \
+        "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
 
-      - name: Setup Rust & Android target
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
+  - name: Setup Rust & Android target
+    uses: dtolnay/rust-toolchain@stable
+    with:
+      targets: aarch64-linux-android
 
-      - name: Build Frontend
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
+  - name: Build Frontend
+    working-directory: frontend
+    run: |
+      npm ci
+      npm run build
 
-      - name: Install CMake and Ninja for Rust NDK build
-        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+  - name: Install CMake and Ninja for Rust NDK build
+    run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
 
-      - name: Build libasic_rs_ffi.so (if source exists)
-        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
-        working-directory: third_party/asic-rs
-        env:
-          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.2.12479018
-          CMAKE_TOOLCHAIN_FILE: /usr/local/lib/android/sdk/ndk/27.2.12479018/build/cmake/android.toolchain.cmake
-          ANDROID_ABI: arm64-v8a
-          ANDROID_PLATFORM: android-35
-          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
-          CC_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
-          CXX_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++
-          AR_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
-          CARGO_TARGET_AARCH64_LINUX_ANDROID_AR: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
-          CFLAGS_aarch64_linux_android: "--target=aarch64-linux-android35"
-          AWS_LC_SYS_EXTERNAL_BINDGEN: "0"
-        run: cargo build --release --target aarch64-linux-android -p asic-rs --no-default-features
+  - name: Build libasic_rs_ffi.so (if source exists)
+    if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+    working-directory: third_party/asic-rs
+    env:
+      ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.2.12479018
+      CMAKE_TOOLCHAIN_FILE: /usr/local/lib/android/sdk/ndk/27.2.12479018/build/cmake/android.toolchain.cmake
+      ANDROID_ABI: arm64-v8a
+      ANDROID_PLATFORM: android-35
+      CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
+      CC_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
+      CXX_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++
+      AR_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+      CARGO_TARGET_AARCH64_LINUX_ANDROID_AR: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
+      CFLAGS_aarch64_linux_android: "--target=aarch64-linux-android35"
+      AWS_LC_SYS_EXTERNAL_BINDGEN: "0"
+    run: cargo build --release --target aarch64-linux-android -p asic-rs --no-default-features
 
-      - name: Build libwails.so and APK
-        shell: bash
-        run: |
-          set -e
-          ANDROID_SDK_ROOT="/usr/local/lib/android/sdk"
-          NDK_BIN="$ANDROID_SDK_ROOT/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          JNI_DIR="build/android/app/src/main/jniLibs/arm64-v8a"
-          mkdir -p "$JNI_DIR" bin
+  - name: Build libwails.so and APK
+    shell: bash
+    run: |
+      set -e
+      ANDROID_SDK_ROOT="/usr/local/lib/android/sdk"
+      NDK_BIN="$ANDROID_SDK_ROOT/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
+      JNI_DIR="build/android/app/src/main/jniLibs/arm64-v8a"
+      RUST_OUT_DIR="third_party/asic-rs/target/aarch64-linux-android/release"
+      GO_FFI_LIB_DIR="third_party/asic-rs/go/asic_go/lib_android/arm64-v8a"
+      mkdir -p "$JNI_DIR" "$GO_FFI_LIB_DIR" bin
 
-          GOOS=android GOARCH=arm64 CGO_ENABLED=1 \
-            CC="$NDK_BIN/aarch64-linux-android35-clang" \
-            CXX="$NDK_BIN/aarch64-linux-android35-clang++" \
-            go build -buildmode=c-shared -tags "production,android" -ldflags="-s -w" -o "$JNI_DIR/libwails.so" .
+      FOUND_SO=$(find "$RUST_OUT_DIR" -maxdepth 1 -name "libasic*.so" | head -n 1)
+      if [ -n "$FOUND_SO" ] && [ -f "$FOUND_SO" ]; then
+        cp "$FOUND_SO" "$GO_FFI_LIB_DIR/libasic_rs_ffi.so"
+        cp "$FOUND_SO" "$JNI_DIR/libasic_rs_ffi.so"
+      fi
 
-          RUST_SO=$(find third_party/asic-rs/target/aarch64-linux-android/release -maxdepth 1 -name "libasic*.so" | head -n 1)
-          if [ -n "$RUST_SO" ] && [ -f "$RUST_SO" ]; then
-            cp "$RUST_SO" "$JNI_DIR/"
-          fi
+      GOOS=android GOARCH=arm64 CGO_ENABLED=1 \
+        CC="$NDK_BIN/aarch64-linux-android35-clang" \
+        CXX="$NDK_BIN/aarch64-linux-android35-clang++" \
+        go build -buildmode=c-shared -tags "production,android" -ldflags="-s -w" -o "$JNI_DIR/libwails.so" .
 
-          cd build/android
-          chmod +x ./gradlew
-          ./gradlew assembleRelease
-          cd ../..
+      cd build/android
+      chmod +x ./gradlew
+      ./gradlew assembleRelease
+      cd ../..
 
-          APK_SRC=$(find build/android/app/build/outputs/apk -name "*.apk" | head -n 1)
-          cp "$APK_SRC" bin/asic-monitor-android-arm64.apk
+      APK_SRC=$(find build/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+      cp "$APK_SRC" bin/asic-monitor-android-arm64.apk
 
-      - name: Sign APK
-        run: |
-          KEYSTORE="$HOME/.android/debug.keystore"
-          mkdir -p "$HOME/.android"
-          if [ ! -f "$KEYSTORE" ]; then
-            keytool -genkey -v -keystore "$KEYSTORE" -storepass android \
-              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
-          APKSIGNER=$(find "/usr/local/lib/android/sdk/build-tools" -name "apksigner" | sort -V | tail -n 1)
-          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass pass:android \
-            --key-pass pass:android --ks-key-alias androiddebugkey \
-            --out bin/asic-monitor-android-arm64-signed.apk \
-            bin/asic-monitor-android-arm64.apk
+  - name: Sign APK
+    run: |
+      KEYSTORE="$HOME/.android/debug.keystore"
+      mkdir -p "$HOME/.android"
+      if [ ! -f "$KEYSTORE" ]; then
+        keytool -genkey -v -keystore "$KEYSTORE" -storepass android \
+          -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+          -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      fi
+      APKSIGNER=$(find "/usr/local/lib/android/sdk/build-tools" -name "apksigner" | sort -V | tail -n 1)
+      "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass pass:android \
+        --key-pass pass:android --ks-key-alias androiddebugkey \
+        --out bin/asic-monitor-android-arm64-signed.apk \
+        bin/asic-monitor-android-arm64.apk
 
-      - name: Upload Android APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: android-apk
-          path: bin/asic-monitor-android-arm64-signed.apk
+  - name: Upload Android APK artifact
+    uses: actions/upload-artifact@v4
+    with:
+      name: android-apk
+      path: bin/asic-monitor-android-arm64-signed.apk
 
-  publish-release:
-    needs: [build-windows-exe, build-android-apk]
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: release_assets
+publish-release:
+needs: [build-windows-exe, build-android-apk]
+runs-on: ubuntu-latest
+steps:
+  - name: Download artifacts
+    uses: actions/download-artifact@v4
+    with:
+      path: release_assets
 
-      - name: Create GitHub Release and upload EXE + APK
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
-          generate_release_notes: true
-          files: |
-            release_assets/windows-exe/asic-monitor.exe
-            release_assets/android-apk/asic-monitor-android-arm64-signed.apk
+  - name: Create GitHub Release and upload EXE + APK
+    uses: softprops/action-gh-release@v2
+    with:
+      tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+      generate_release_notes: true
+      files: |
+        release_assets/windows-exe/asic-monitor.exe
+        release_assets/android-apk/asic-monitor-android-arm64-signed.apk
