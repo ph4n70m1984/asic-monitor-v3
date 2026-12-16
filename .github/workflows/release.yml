@@ -57,7 +57,18 @@ jobs:
           $env:GOOS = "windows"
           $env:GOARCH = "amd64"
           $env:CGO_ENABLED = "1"
-          $env:PATH = "C:\ProgramData\mingw64\mingw64\bin;$env:PATH"
+          $gccDirs = @(
+            "C:\ProgramData\mingw64\mingw64\bin",
+            "C:\mingw64\bin",
+            "C:\msys64\mingw64\bin",
+            "C:\msys64\ucrt64\bin"
+          )
+          foreach ($dir in $gccDirs) {
+            if (Test-Path (Join-Path $dir "gcc.exe")) {
+              $env:PATH = "$dir;$env:PATH"
+              break
+            }
+          }
           $rustTargetDir = Join-Path $PWD "third_party\asic-rs\target\release"
           if (Test-Path $rustTargetDir) {
             $env:CGO_LDFLAGS = "-L$rustTargetDir"
@@ -98,13 +109,14 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK and Build-Tools
+      - name: Install Android SDK packages
+        env:
+          ANDROID_HOME: /usr/local/lib/android/sdk
+          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk --licenses >/dev/null || true
+          /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/usr/local/lib/android/sdk \
+            "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
 
       - name: Setup Rust & Android target
         uses: dtolnay/rust-toolchain@stable
@@ -121,17 +133,18 @@ jobs:
         if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
         working-directory: third_party/asic-rs
         env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
-          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
-          CC_aarch64_linux_android: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
-          CXX_aarch64_linux_android: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.2.12479018
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
+          CC_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
+          CXX_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++
         run: cargo build --release --target aarch64-linux-android
 
       - name: Build libwails.so and APK
         shell: bash
         run: |
           set -e
-          NDK_BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ANDROID_SDK_ROOT="/usr/local/lib/android/sdk"
+          NDK_BIN="$ANDROID_SDK_ROOT/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin"
           JNI_DIR="build/android/app/src/main/jniLibs/arm64-v8a"
           mkdir -p "$JNI_DIR" bin
 
@@ -162,7 +175,7 @@ jobs:
               -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
               -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           fi
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+          APKSIGNER=$(find "/usr/local/lib/android/sdk/build-tools" -name "apksigner" | sort -V | tail -n 1)
           "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass pass:android \
             --key-pass pass:android --ks-key-alias androiddebugkey \
             --out bin/asic-monitor-android-arm64-signed.apk \
