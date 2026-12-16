@@ -12,6 +12,12 @@ interface MonitorThresholds {
   alarm_temp_c: number
 }
 
+interface PushSettings {
+  enabled: boolean
+  offlineDelayMins: number
+  cooldownMins: number
+}
+
 interface DashboardState {
   total_count: number
   active_count: number
@@ -85,6 +91,14 @@ const thresholdsForm = ref<MonitorThresholds>({
   alarm_temp_c: 62
 })
 const thresholdsSavedMsg = ref(false)
+
+const pushForm = ref<PushSettings>({
+  enabled: true,
+  offlineDelayMins: 5,
+  cooldownMins: 15
+})
+const pushSavedMsg = ref(false)
+const offlinePresets = [1, 3, 5, 10, 15]
 
 const siteConfigs = ref<SiteConfig[]>([])
 const vpnProfiles = ref<VPNProfileConfig[]>([])
@@ -169,7 +183,6 @@ const installUpdateNow = async () => {
 
 const handleTestPush = async () => {
   try {
-    // 1. Прямой вызов нативного Android-моста для мгновенной проверки
     sendNativePush({
       title: '🔴 ПРОБЛЕМА: TEST-ASIC.01 (Тест)',
       body: 'ОФФЛАЙН (нет связи с 192.168.1.254) • IP: 192.168.1.254',
@@ -183,7 +196,6 @@ const handleTestPush = async () => {
       })
     }, 3000)
 
-    // 2. Вызов через Go PushManager
     const res = await Call.ByName('asic-monitor/internal/service.FarmService.TestPushNotifications') as string
     testPushMsg.value = res || 'Тест отправлен'
     setTimeout(() => (testPushMsg.value = ''), 5000)
@@ -198,6 +210,18 @@ const loadInitial = async () => {
     applyState(initial)
     if (initial?.thresholds) {
       thresholdsForm.value = { ...initial.thresholds }
+    }
+    try {
+      const ps = await Call.ByName('asic-monitor/internal/service.FarmService.GetPushSettings') as PushSettings
+      if (ps) {
+        pushForm.value = {
+          enabled: ps.enabled ?? true,
+          offlineDelayMins: ps.offlineDelayMins ?? 5,
+          cooldownMins: ps.cooldownMins || 15
+        }
+      }
+    } catch (e) {
+      console.warn('Не удалось загрузить настройки пушей:', e)
     }
     const sites = await FarmService.GetSites()
     siteConfigs.value = Array.isArray(sites) ? (sites as any) : []
@@ -317,6 +341,18 @@ const saveThresholds = async () => {
   await FarmService.SaveThresholds(thresholdsForm.value)
   thresholdsSavedMsg.value = true
   setTimeout(() => (thresholdsSavedMsg.value = false), 2500)
+}
+
+const savePushSettings = async () => {
+  const payload: PushSettings = {
+    enabled: pushForm.value.enabled,
+    offlineDelayMins: Math.max(0, Number(pushForm.value.offlineDelayMins) || 0),
+    cooldownMins: Math.max(1, Number(pushForm.value.cooldownMins) || 15)
+  }
+  pushForm.value = { ...payload }
+  await Call.ByName('asic-monitor/internal/service.FarmService.SavePushSettings', payload)
+  pushSavedMsg.value = true
+  setTimeout(() => (pushSavedMsg.value = false), 2500)
 }
 
 const openAddVPN = () => {
@@ -832,6 +868,95 @@ const vpnBadgeText = (sc: SiteConfig) => {
           class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold"
         >
           Сохранить уставки
+        </button>
+      </section>
+
+      <!-- Карточка настроек Push-уведомлений -->
+      <section
+        class="p-4 rounded-2xl border space-y-4"
+        :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="font-extrabold text-base">Push-уведомления</h2>
+            <p class="text-xs" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+              Задержка перед отправкой пуша при потере связи с ASIC
+            </p>
+          </div>
+          <span v-if="pushSavedMsg" class="text-[13px] font-bold text-emerald-600">Сохранено</span>
+        </div>
+
+        <label
+          class="flex items-center justify-between p-3 rounded-xl border cursor-pointer select-none"
+          :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
+        >
+          <span class="text-sm font-bold">Уведомления включены</span>
+          <input
+            v-model="pushForm.enabled"
+            type="checkbox"
+            class="w-5 h-5 accent-emerald-600 rounded cursor-pointer"
+          />
+        </label>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" :class="{ 'opacity-50 pointer-events-none': !pushForm.enabled }">
+          <div>
+            <label class="block text-xs font-bold mb-1" :class="theme === 'light' ? 'text-slate-700' : 'text-zinc-400'">
+              Оффлайн до пуша (минут)
+            </label>
+            <input
+              v-model.number="pushForm.offlineDelayMins"
+              type="number"
+              min="0"
+              max="1440"
+              step="1"
+              class="w-full px-3 py-2.5 rounded-xl border text-base font-mono font-bold"
+              :class="theme === 'light'
+                ? 'bg-white border-slate-300 text-slate-900'
+                : 'bg-[#121316] border-zinc-700 text-zinc-100'"
+            />
+            <div class="flex flex-wrap gap-1.5 mt-2">
+              <button
+                v-for="m in offlinePresets"
+                :key="m"
+                type="button"
+                @click="pushForm.offlineDelayMins = m"
+                class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition"
+                :class="pushForm.offlineDelayMins === m
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : (theme === 'light' ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300')"
+              >
+                {{ m }} мин
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold mb-1" :class="theme === 'light' ? 'text-slate-700' : 'text-zinc-400'">
+              Повторный пуш не чаще (минут)
+            </label>
+            <input
+              v-model.number="pushForm.cooldownMins"
+              type="number"
+              min="1"
+              max="1440"
+              step="1"
+              class="w-full px-3 py-2.5 rounded-xl border text-base font-mono font-bold"
+              :class="theme === 'light'
+                ? 'bg-white border-slate-300 text-slate-900'
+                : 'bg-[#121316] border-zinc-700 text-zinc-100'"
+            />
+            <p class="text-[11px] mt-2" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+              0 мин — уведомлять сразу при обрыве
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          @click="savePushSettings"
+          class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold"
+        >
+          Сохранить настройки пушей
         </button>
 
         <button

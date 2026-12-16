@@ -161,26 +161,28 @@ type ParsedVPNInfo struct {
 }
 
 type FarmService struct {
-	app            *application.App
-	notifier       *notifications.NotificationService
-	engine         *scanner.Engine
-	router         *vpn.NetRouter
-	push           *notify.PushManager
-	mu             sync.RWMutex
-	scanMu         sync.Mutex
-	vpns           []VPNProfileConfig
-	sites          []SiteConfig
-	thresholds     MonitorThresholds
-	knownIPs       map[string][]string
-	registry       map[string]WorkerRecord
-	telemetry      map[string]scanner.MinerOutput
-	failStreak     map[string]int
-	logs           []string
-	sitesPath      string
-	vpnsPath       string
-	thresholdsPath string
-	registryPath   string
-	cancel         context.CancelFunc
+	app              *application.App
+	notifier         *notifications.NotificationService
+	engine           *scanner.Engine
+	router           *vpn.NetRouter
+	push             *notify.PushManager
+	mu               sync.RWMutex
+	scanMu           sync.Mutex
+	vpns             []VPNProfileConfig
+	sites            []SiteConfig
+	thresholds       MonitorThresholds
+	pushSettings     notify.PushSettings
+	knownIPs         map[string][]string
+	registry         map[string]WorkerRecord
+	telemetry        map[string]scanner.MinerOutput
+	failStreak       map[string]int
+	logs             []string
+	sitesPath        string
+	vpnsPath         string
+	thresholdsPath   string
+	pushSettingsPath string
+	registryPath     string
+	cancel           context.CancelFunc
 }
 
 func NewFarmService(notifier *notifications.NotificationService) *FarmService {
@@ -198,15 +200,21 @@ func NewFarmService(notifier *notifications.NotificationService) *FarmService {
 			HotTempC:      60,
 			AlarmTempC:    62,
 		},
-		knownIPs:       make(map[string][]string),
-		registry:       make(map[string]WorkerRecord),
-		telemetry:      make(map[string]scanner.MinerOutput),
-		failStreak:     make(map[string]int),
-		logs:           make([]string, 0),
-		sitesPath:      filepath.Join(appDir, "sites.json"),
-		vpnsPath:       filepath.Join(appDir, "vpns.json"),
-		thresholdsPath: filepath.Join(appDir, "thresholds.json"),
-		registryPath:   filepath.Join(appDir, "workers_registry.json"),
+		pushSettings: notify.PushSettings{
+			Enabled:          true,
+			OfflineDelayMins: 5,
+			CooldownMins:     15,
+		},
+		knownIPs:         make(map[string][]string),
+		registry:         make(map[string]WorkerRecord),
+		telemetry:        make(map[string]scanner.MinerOutput),
+		failStreak:       make(map[string]int),
+		logs:             make([]string, 0),
+		sitesPath:        filepath.Join(appDir, "sites.json"),
+		vpnsPath:         filepath.Join(appDir, "vpns.json"),
+		thresholdsPath:   filepath.Join(appDir, "thresholds.json"),
+		pushSettingsPath: filepath.Join(appDir, "push_settings.json"),
+		registryPath:     filepath.Join(appDir, "workers_registry.json"),
 	}
 	svc.addLog("Каталог конфигурации: " + appDir)
 	svc.loadFromDisk()
@@ -252,7 +260,16 @@ func (s *FarmService) ServiceStartup(ctx context.Context, _ application.ServiceO
 		_, _ = s.notifier.RequestNotificationAuthorization()
 	}
 
-	s.push = notify.NewPushManager(s.notifier, 15*time.Minute)
+	s.mu.RLock()
+	ps := s.pushSettings
+	s.mu.RUnlock()
+
+	cooldown := time.Duration(ps.CooldownMins) * time.Minute
+	if cooldown <= 0 {
+		cooldown = 15 * time.Minute
+	}
+	s.push = notify.NewPushManager(s.notifier, cooldown)
+	s.push.UpdateSettings(ps)
 	s.push.OnEmit = func(title, body, hexColor string) {
 		if s.app != nil {
 			s.app.Event.Emit("app:push_notification", map[string]string{
@@ -281,12 +298,59 @@ func (s *FarmService) ServiceShutdown() error {
 	return nil
 }
 
+func (s *FarmService) GetPushSettings() notify.PushSettings {
+	s.mu.RLock()
+	ps := s.pushSettings
+	s.mu.RUnlock()
+	if s.push != nil {
+		return s.push.GetSettings()
+	}
+	return ps
+}
+
+func (s *FarmService) SavePushSettings(ps notify.PushSettings) error {
+	if ps.OfflineDelayMins < 0 {
+		ps.OfflineDelayMins = 0
+	}
+	if ps.CooldownMins <= 0 {
+		ps.CooldownMins = 15
+	}
+
+	s.mu.Lock()
+	s.pushSettings = ps
+	writeErr := s.writeJSONFile(s.pushSettingsPath, ps)
+	s.mu.Unlock()
+
+	if s.push != nil {
+		s.push.UpdateSettings(ps)
+	}
+
+	if writeErr != nil {
+		s.addLog(fmt.Sprintf("Ошибка записи настроек push-уведомлений: %v", writeErr))
+		return writeErr
+	}
+
+	stateLabel := "включены"
+	if !ps.Enabled {
+		stateLabel = "выключены"
+	}
+	s.addLog(fmt.Sprintf("Настройки пушей обновлены: %s, порог оффлайна %d мин, повтор не чаще %d мин", stateLabel, ps.OfflineDelayMins, ps.CooldownMins))
+	return nil
+}
+
 func (s *FarmService) TestPushNotifications() string {
 	if s.push == nil {
 		return "PushManager не инициализирован"
 	}
 
 	s.addLog("Тест push-уведомлений: отправка красного (проблема) и зелёного (восстановление)...")
+
+	prevSettings := s.push.GetSettings()
+	s.push.UpdateSettings(notify.PushSettings{
+		Enabled:          true,
+		OfflineDelayMins: 0,
+		CooldownMins:     prevSettings.CooldownMins,
+	})
 
 	s.push.Check([]notify.AlertItem{
 		{
@@ -319,6 +383,7 @@ func (s *FarmService) TestPushNotifications() string {
 				Online:      true,
 			},
 		})
+		s.push.UpdateSettings(prevSettings)
 	}()
 
 	return "Отправлен красный пуш, через 3 сек придёт зелёный"
@@ -1174,6 +1239,19 @@ func (s *FarmService) loadFromDisk() {
 			}
 			if loadedTh.MinHashrateTH >= 0 {
 				s.thresholds.MinHashrateTH = loadedTh.MinHashrateTH
+			}
+		}
+	}
+
+	if rawPs, err := os.ReadFile(s.pushSettingsPath); err == nil {
+		var loadedPs notify.PushSettings
+		if json.Unmarshal(rawPs, &loadedPs) == nil {
+			s.pushSettings.Enabled = loadedPs.Enabled
+			if loadedPs.OfflineDelayMins >= 0 {
+				s.pushSettings.OfflineDelayMins = loadedPs.OfflineDelayMins
+			}
+			if loadedPs.CooldownMins > 0 {
+				s.pushSettings.CooldownMins = loadedPs.CooldownMins
 			}
 		}
 	}

@@ -21,18 +21,27 @@ type AlertItem struct {
 	Online      bool
 }
 
+type PushSettings struct {
+	Enabled          bool `json:"enabled"`
+	OfflineDelayMins int  `json:"offlineDelayMins"`
+	CooldownMins     int  `json:"cooldownMins"`
+}
+
 type workerAlertState struct {
-	inProblem bool
-	reason    string
-	lastNotif time.Time
+	inProblem    bool
+	reason       string
+	lastNotif    time.Time
+	offlineSince time.Time
 }
 
 type PushManager struct {
-	notifier *notifications.NotificationService
-	cooldown time.Duration
-	OnEmit   func(title, body, hexColor string)
-	mu       sync.Mutex
-	states   map[string]*workerAlertState
+	notifier     *notifications.NotificationService
+	enabled      bool
+	offlineDelay time.Duration
+	cooldown     time.Duration
+	OnEmit       func(title, body, hexColor string)
+	mu           sync.Mutex
+	states       map[string]*workerAlertState
 }
 
 func NewPushManager(notifier *notifications.NotificationService, cooldown time.Duration) *PushManager {
@@ -40,14 +49,60 @@ func NewPushManager(notifier *notifications.NotificationService, cooldown time.D
 		cooldown = 15 * time.Minute
 	}
 	return &PushManager{
-		notifier: notifier,
-		cooldown: cooldown,
-		states:   make(map[string]*workerAlertState),
+		notifier:     notifier,
+		enabled:      true,
+		offlineDelay: 5 * time.Minute,
+		cooldown:     cooldown,
+		states:       make(map[string]*workerAlertState),
 	}
 }
 
-func evaluateProblem(it AlertItem) (hasProblem bool, reason string) {
+func (p *PushManager) GetSettings() PushSettings {
+	if p == nil {
+		return PushSettings{
+			Enabled:          true,
+			OfflineDelayMins: 5,
+			CooldownMins:     15,
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return PushSettings{
+		Enabled:          p.enabled,
+		OfflineDelayMins: int(p.offlineDelay / time.Minute),
+		CooldownMins:     int(p.cooldown / time.Minute),
+	}
+}
+
+func (p *PushManager) UpdateSettings(s PushSettings) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.enabled = s.Enabled
+	if s.OfflineDelayMins < 0 {
+		s.OfflineDelayMins = 0
+	}
+	p.offlineDelay = time.Duration(s.OfflineDelayMins) * time.Minute
+
+	if s.CooldownMins <= 0 {
+		s.CooldownMins = 15
+	}
+	p.cooldown = time.Duration(s.CooldownMins) * time.Minute
+}
+
+func evaluateProblem(it AlertItem, offlineFor, offlineDelay time.Duration) (hasProblem bool, reason string) {
 	if !it.Online {
+		if offlineFor < offlineDelay {
+			return false, ""
+		}
+		mins := int(offlineFor.Minutes())
+		if mins > 0 {
+			return true, fmt.Sprintf("ОФФЛАЙН %d мин (нет связи с %s)", mins, it.IP)
+		}
 		return true, fmt.Sprintf("ОФФЛАЙН (нет связи с %s)", it.IP)
 	}
 	if it.AlarmTemp > 0 && it.MaxChipTemp > it.AlarmTemp {
@@ -67,6 +122,10 @@ func (p *PushManager) Check(items []AlertItem) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	if !p.enabled {
+		return
+	}
+
 	now := time.Now()
 	for _, it := range items {
 		workerName := it.Worker
@@ -81,10 +140,21 @@ func (p *PushManager) Check(items []AlertItem) {
 			p.states[key] = st
 		}
 
-		problem, reason := evaluateProblem(it)
+		var offlineFor time.Duration
+		if !it.Online {
+			if st.offlineSince.IsZero() {
+				st.offlineSince = now
+			}
+			offlineFor = now.Sub(st.offlineSince)
+		} else {
+			st.offlineSince = time.Time{}
+		}
+
+		problem, reason := evaluateProblem(it, offlineFor, p.offlineDelay)
 
 		if problem {
-			if !st.inProblem || st.reason != reason || now.Sub(st.lastNotif) >= p.cooldown {
+			isSameKind := st.inProblem && ((!it.Online && st.reason != "") || (st.reason == reason))
+			if !st.inProblem || !isSameKind || now.Sub(st.lastNotif) >= p.cooldown {
 				st.inProblem = true
 				st.reason = reason
 				st.lastNotif = now
