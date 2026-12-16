@@ -138,7 +138,7 @@ jobs:
           CC_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
           CXX_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++
           PYO3_CROSS_PYTHON_VERSION: "3.12"
-        run: cargo build --release --target aarch64-linux-android
+        run: cargo build --release --target aarch64-linux-android --exclude asic-rs-pydantic
 
       - name: Build libwails.so and APK
         shell: bash
