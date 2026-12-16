@@ -34,6 +34,9 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
       - name: Install MinGW-w64 (GCC)
         run: choco install mingw --no-progress -y
 
@@ -43,6 +46,11 @@ jobs:
           npm ci
           npm run build
 
+      - name: Build Rust FFI for Windows
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+        working-directory: third_party/asic-rs
+        run: cargo build --release
+
       - name: Build Windows EXE
         shell: pwsh
         run: |
@@ -50,6 +58,12 @@ jobs:
           $env:GOARCH = "amd64"
           $env:CGO_ENABLED = "1"
           $env:PATH = "C:\ProgramData\mingw64\mingw64\bin;$env:PATH"
+          $rustTargetDir = Join-Path $PWD "third_party\asic-rs\target\release"
+          if (Test-Path $rustTargetDir) {
+            $env:CGO_LDFLAGS = "-L$rustTargetDir"
+            $env:LIBRARY_PATH = $rustTargetDir
+            $env:PATH = "$rustTargetDir;$env:PATH"
+          }
           New-Item -ItemType Directory -Path bin -Force | Out-Null
           go build -trimpath -tags "production" -ldflags="-s -w -H=windowsgui" -o bin\asic-monitor.exe .
 
@@ -84,11 +98,13 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Setup Android SDK & NDK
+      - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          ndk: '27.2.12479018'
-          build-tools: '35.0.0'
+
+      - name: Install Android NDK and Build-Tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
 
       - name: Setup Rust & Android target
         uses: dtolnay/rust-toolchain@stable
@@ -105,9 +121,10 @@ jobs:
         if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
         working-directory: third_party/asic-rs
         env:
-          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
-          CC_aarch64_linux_android: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
-          CXX_aarch64_linux_android: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
+          CC_aarch64_linux_android: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
+          CXX_aarch64_linux_android: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++
         run: cargo build --release --target aarch64-linux-android
 
       - name: Build libwails.so and APK
