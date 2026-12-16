@@ -49,7 +49,7 @@ jobs:
       - name: Build Rust FFI for Windows
         if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
         working-directory: third_party/asic-rs
-        run: cargo build --release -p asic-rs --no-default-features
+        run: cargo build --release -p asic-rs-ffi
 
       - name: Build Windows EXE
         shell: pwsh
@@ -147,7 +147,7 @@ jobs:
           CARGO_TARGET_AARCH64_LINUX_ANDROID_AR: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
           CFLAGS_aarch64_linux_android: "--target=aarch64-linux-android35"
           AWS_LC_SYS_EXTERNAL_BINDGEN: "0"
-        run: cargo build --release --target aarch64-linux-android -p asic-rs --no-default-features
+        run: cargo build --release --target aarch64-linux-android -p asic-rs-ffi
 
       - name: Build libwails.so and APK
         shell: bash
@@ -160,21 +160,22 @@ jobs:
           GO_FFI_LIB_DIR="third_party/asic-rs/go/asic_go/lib_android/arm64-v8a"
           mkdir -p "$JNI_DIR" "$GO_FFI_LIB_DIR" bin
 
-          echo "=== Rust release artifacts ==="
-          ls -la "$RUST_OUT_DIR" || true
-
-          FOUND_LIB=$(find "$RUST_OUT_DIR" -maxdepth 1 \( -name "libasic*.so" -o -name "libasic*.a" \) | head -n 1)
-          if [ -n "$FOUND_LIB" ] && [ -f "$FOUND_LIB" ]; then
-            EXT="${FOUND_LIB##*.}"
-            cp "$FOUND_LIB" "$GO_FFI_LIB_DIR/libasic_rs_ffi.${EXT}"
-            if [ "$EXT" = "so" ]; then
-              cp "$FOUND_LIB" "$JNI_DIR/libasic_rs_ffi.so"
-            fi
+          RUST_SO="$RUST_OUT_DIR/libasic_rs_ffi.so"
+          if [ ! -f "$RUST_SO" ]; then
+            RUST_SO=$(find "$RUST_OUT_DIR" -name "libasic_rs_ffi.so" | head -n 1)
+          fi
+          if [ -n "$RUST_SO" ] && [ -f "$RUST_SO" ]; then
+            cp "$RUST_SO" "$GO_FFI_LIB_DIR/libasic_rs_ffi.so"
+            cp "$RUST_SO" "$JNI_DIR/libasic_rs_ffi.so"
+          else
+            echo "ERROR: libasic_rs_ffi.so not found in $RUST_OUT_DIR"
+            exit 1
           fi
 
           GOOS=android GOARCH=arm64 CGO_ENABLED=1 \
             CC="$NDK_BIN/aarch64-linux-android35-clang" \
             CXX="$NDK_BIN/aarch64-linux-android35-clang++" \
+            CGO_LDFLAGS="-L$PWD/$GO_FFI_LIB_DIR" \
             go build -buildmode=c-shared -tags "production,android" -ldflags="-s -w" -o "$JNI_DIR/libwails.so" .
 
           cd build/android
