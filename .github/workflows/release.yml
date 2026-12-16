@@ -88,7 +88,7 @@ jobs:
 
           $libDirs = @($goLibDir, $gnuTargetDir) | Where-Object { Test-Path $_ }
           if ($libDirs.Count -gt 0) {
-            $lFlags = ($libDirs | ForEach-Object { "-L`"$_`"" }) -join " "
+            $lFlags = ($libDirs | ForEach-Object { "-L$_" }) -join " "
             $env:CGO_LDFLAGS = "$lFlags -lstdc++ -ladvapi32 -luser32 -lpsapi -lshell32 -lbcrypt -lws2_32 -luserenv -lntdll"
             $env:LIBRARY_PATH = ($libDirs -join ";")
             $env:PATH = (($libDirs + @($env:PATH)) -join ";")
@@ -128,6 +128,7 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+          cache: 'gradle'
 
       - name: Install Android SDK packages
         env:
@@ -200,7 +201,16 @@ jobs:
 
           cd build/android
           chmod +x ./gradlew
-          ./gradlew assembleRelease
+          for attempt in 1 2 3; do
+            if ./gradlew assembleRelease --no-daemon; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Gradle failed (attempt $attempt), retrying in 15s..."
+            sleep 15
+          done
           cd ../..
 
           APK_SRC=$(find build/android/app/build/outputs/apk -name "*.apk" | head -n 1)
