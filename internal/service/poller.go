@@ -3,10 +3,23 @@ package service
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"asic-monitor/internal/notify"
+	"asic-monitor/internal/scanner"
 )
+
+func normalizeMAC(mac string) string {
+	return strings.ToLower(strings.TrimSpace(mac))
+}
+
+func deviceRegistryKey(siteID, mac, ip string) string {
+	if m := normalizeMAC(mac); m != "" {
+		return siteID + "::mac::" + m
+	}
+	return siteID + "::ip::" + strings.TrimSpace(ip)
+}
 
 func (s *FarmService) currentLoopDurations() (pollDur, scanDur time.Duration, scanEnabled bool) {
 	s.mu.RLock()
@@ -114,7 +127,6 @@ func (s *FarmService) scanSingleSiteLocked(site SiteConfig) {
 			merged = append(merged, ip)
 		}
 	}
-	// Сохраняем ранее обнаруженные в текущей сессии IP, чтобы не терять медленные машины
 	for _, prevIP := range s.knownIPs[site.ID] {
 		if prevIP != "" && !ipSet[prevIP] {
 			ipSet[prevIP] = true
@@ -133,6 +145,32 @@ func (s *FarmService) scanSingleSiteLocked(site SiteConfig) {
 	s.emitStateNow()
 }
 
+func (s *FarmService) buildPollTargets(siteID string, ips []string) []scanner.PollTarget {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	byIP := make(map[string]WorkerRecord, len(s.registry))
+	for _, rec := range s.registry {
+		if rec.SiteID == siteID && rec.LastIP != "" {
+			byIP[rec.LastIP] = rec
+		}
+	}
+
+	targets := make([]scanner.PollTarget, len(ips))
+	for i, ip := range ips {
+		t := scanner.PollTarget{IP: ip}
+		if tel, ok := s.telemetry[ip]; ok && (tel.Make != "" || tel.Firmware != "") {
+			t.Make = tel.Make
+			t.Firmware = tel.Firmware
+		} else if rec, ok := byIP[ip]; ok {
+			t.Make = rec.Make
+			t.Firmware = rec.Firmware
+		}
+		targets[i] = t
+	}
+	return targets
+}
+
 func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 	if len(ips) == 0 {
 		return
@@ -141,26 +179,28 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 	const chunkSize = 2
 	const maxConsecutiveFails = 3
 
-	for start := 0; start < len(ips); start += chunkSize {
+	allTargets := s.buildPollTargets(site.ID, ips)
+
+	for start := 0; start < len(allTargets); start += chunkSize {
 		end := start + chunkSize
-		if end > len(ips) {
-			end = len(ips)
+		if end > len(allTargets) {
+			end = len(allTargets)
 		}
-		chunk := ips[start:end]
+		chunk := allTargets[start:end]
 
-		batch := s.engine.PollBatch(site.ID, chunk, site.User, site.Pass, 2)
+		batch := s.engine.PollBatchTargets(site.ID, chunk, site.User, site.Pass, 2)
 
-		var retryIPs []string
+		var retryTargets []scanner.PollTarget
 		retryIdx := make(map[string]int)
 		for i, item := range batch {
 			if !item.Online {
-				retryIPs = append(retryIPs, item.IP)
+				retryTargets = append(retryTargets, chunk[i])
 				retryIdx[item.IP] = i
 			}
 		}
-		if len(retryIPs) > 0 {
+		if len(retryTargets) > 0 {
 			time.Sleep(350 * time.Millisecond)
-			retried := s.engine.PollBatch(site.ID, retryIPs, site.User, site.Pass, 1)
+			retried := s.engine.PollBatchTargets(site.ID, retryTargets, site.User, site.Pass, 1)
 			for _, rItem := range retried {
 				if rItem.Online {
 					if idx, ok := retryIdx[rItem.IP]; ok {
@@ -190,22 +230,30 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 					wName = item.IP
 				}
 
-				if wName != item.IP {
-					ipKey := workerKey(site.ID, item.IP)
-					if _, hasTemp := s.registry[ipKey]; hasTemp {
-						delete(s.registry, ipKey)
+				macNorm := normalizeMAC(item.MAC)
+				k := deviceRegistryKey(site.ID, macNorm, item.IP)
+
+				// Удаляем устаревшие ключи (старый формат siteID::worker или временный siteID::ip::<ip> при появлении MAC)
+				for oldKey, oldRec := range s.registry {
+					if oldKey == k || oldRec.SiteID != site.ID {
+						continue
+					}
+					sameIP := oldRec.LastIP == item.IP
+					sameMAC := macNorm != "" && normalizeMAC(oldRec.MAC) == macNorm
+					if sameIP || sameMAC {
+						delete(s.registry, oldKey)
 						registryDirty = true
 					}
 				}
 
-				k := workerKey(site.ID, wName)
 				prevRec, exists := s.registry[k]
-				if !exists || prevRec.LastIP != item.IP || prevRec.Model != item.Model || prevRec.Firmware != item.Firmware {
+				if !exists || prevRec.LastIP != item.IP || prevRec.Worker != wName || prevRec.MAC != macNorm || prevRec.Model != item.Model || prevRec.Firmware != item.Firmware {
 					registryDirty = true
 				}
 				s.registry[k] = WorkerRecord{
 					Key:          k,
 					SiteID:       site.ID,
+					MAC:          macNorm,
 					Worker:       wName,
 					LastIP:       item.IP,
 					Make:         item.Make,
@@ -222,6 +270,7 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 						item.Make = prev.Make
 						item.Model = prev.Model
 						item.Firmware = prev.Firmware
+						item.MAC = prev.MAC
 					}
 					s.telemetry[item.IP] = item
 

@@ -13,47 +13,66 @@ import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
 /**
- * A minimal started foreground service. It does no work of its own — its purpose
- * is to keep the app's process alive (with the required ongoing notification) so
- * the developer's Go goroutines keep running while the app is backgrounded,
- * which Android would otherwise be free to kill. Start it from
- * {@link WailsBridge#startForegroundService(String)} and stop it with
- * {@link WailsBridge#stopForegroundService()}.
+ * Foreground service для режима «Дежурный»: удерживает Go-горутины и WireGuard-туннель
+ * активными при свёрнутом приложении и выключенном экране Android.
  */
 public class WailsForegroundService extends android.app.Service {
     public static final String ACTION_START = "com.wails.app.FGS_START";
-    private static final String CHANNEL_ID = "wails_foreground";
+    public static final String ACTION_STOP = "com.wails.app.FGS_STOP";
+    private static final String CHANNEL_ID = "asic_duty_monitor";
     private static final int NOTIFICATION_ID = 0x57A1; // "WAI"
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String title = "Wails";
-        String text = "Running in the background";
+        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        String title = "ASIC Monitor • Режим «Дежурный»";
+        String text = "Фоновый мониторинг фермы активен";
         if (intent != null) {
             if (intent.getStringExtra("title") != null) title = intent.getStringExtra("title");
             if (intent.getStringExtra("text") != null) text = intent.getStringExtra("text");
         }
 
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
             NotificationChannel ch = new NotificationChannel(
-                    CHANNEL_ID, "Background work", NotificationManager.IMPORTANCE_LOW);
+                    CHANNEL_ID,
+                    "Режим «Дежурный» (фоновый мониторинг)",
+                    NotificationManager.IMPORTANCE_LOW
+            );
+            ch.setShowBadge(false);
+            ch.enableLights(false);
+            ch.enableVibration(false);
             nm.createNotificationChannel(ch);
         }
 
         PendingIntent contentIntent = null;
         Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (launch != null) {
-            int piFlags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                    ? PendingIntent.FLAG_IMMUTABLE : 0;
+            launch.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                piFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
             contentIntent = PendingIntent.getActivity(this, 0, launch, piFlags);
         }
 
         Notification n = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_popup_sync)
+                .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setContentIntent(contentIntent)
                 .build();
 
@@ -62,8 +81,18 @@ public class WailsForegroundService extends android.app.Service {
         } else {
             startForeground(NOTIFICATION_ID, n);
         }
-        // Restart if the OS kills us while still wanted.
+
         return START_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } else {
+            stopForeground(true);
+        }
+        super.onDestroy();
     }
 
     @Nullable

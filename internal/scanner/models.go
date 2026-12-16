@@ -16,6 +16,12 @@ type VendorCredentials struct {
 	Vnish      CredPair `json:"vnish"`
 }
 
+type PollTarget struct {
+	IP       string
+	Make     string
+	Firmware string
+}
+
 type MinerOutput struct {
 	IP            string   `json:"ip"`
 	SiteID        string   `json:"site_id"`

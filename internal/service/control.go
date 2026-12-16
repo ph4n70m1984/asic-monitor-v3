@@ -7,18 +7,35 @@ import (
 
 func (s *FarmService) RemoveWorker(siteID, worker string) {
 	s.mu.Lock()
-	k := workerKey(siteID, worker)
 	targetIP := worker
-	if rec, ok := s.registry[k]; ok {
+	var keysToDelete []string
+
+	if rec, ok := s.registry[worker]; ok && rec.SiteID == siteID {
+		keysToDelete = append(keysToDelete, worker)
 		if rec.LastIP != "" {
 			targetIP = rec.LastIP
 		}
-		delete(s.telemetry, rec.LastIP)
-		delete(s.failStreak, rec.LastIP)
-		delete(s.lastLoggedPollErr, rec.LastIP)
-		delete(s.registry, k)
+	} else {
+		for k, rec := range s.registry {
+			if rec.SiteID != siteID {
+				continue
+			}
+			if rec.Worker == worker || rec.LastIP == worker || (rec.MAC != "" && normalizeMAC(rec.MAC) == normalizeMAC(worker)) {
+				keysToDelete = append(keysToDelete, k)
+				if rec.LastIP != "" {
+					targetIP = rec.LastIP
+				}
+			}
+		}
+	}
+
+	if len(keysToDelete) > 0 {
+		for _, k := range keysToDelete {
+			delete(s.registry, k)
+		}
 		s.saveRegistryLocked()
 	}
+
 	delete(s.telemetry, targetIP)
 	delete(s.failStreak, targetIP)
 	delete(s.lastLoggedPollErr, targetIP)

@@ -7,8 +7,9 @@ type MonitorThresholds struct {
 }
 
 type PollingSettings struct {
-	PollIntervalSec  int `json:"poll_interval_sec"`
-	ScanIntervalMins int `json:"scan_interval_mins"`
+	PollIntervalSec  int  `json:"poll_interval_sec"`
+	ScanIntervalMins int  `json:"scan_interval_mins"`
+	DutyMode         bool `json:"duty_mode"`
 }
 
 type VPNProfileConfig struct {
@@ -35,6 +36,7 @@ type SiteConfig struct {
 type WorkerRecord struct {
 	Key          string `json:"key"`
 	SiteID       string `json:"site_id"`
+	MAC          string `json:"mac,omitempty"`
 	Worker       string `json:"worker"`
 	LastIP       string `json:"last_ip"`
 	Make         string `json:"make"`

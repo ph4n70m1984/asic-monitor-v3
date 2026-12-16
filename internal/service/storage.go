@@ -96,6 +96,7 @@ func (s *FarmService) loadFromDisk() {
 			if loadedPoll.ScanIntervalMins >= 0 {
 				s.pollingSettings.ScanIntervalMins = loadedPoll.ScanIntervalMins
 			}
+			s.pollingSettings.DutyMode = loadedPoll.DutyMode
 		}
 	}
 

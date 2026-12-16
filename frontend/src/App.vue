@@ -21,6 +21,7 @@ interface PushSettings {
 interface PollingSettings {
   poll_interval_sec: number
   scan_interval_mins: number
+  duty_mode: boolean
 }
 
 interface CredPair {
@@ -118,7 +119,8 @@ const offlinePresets = [1, 3, 5, 10, 15]
 
 const pollingForm = ref<PollingSettings>({
   poll_interval_sec: 30,
-  scan_interval_mins: 5
+  scan_interval_mins: 5,
+  duty_mode: false
 })
 const pollingSavedMsg = ref(false)
 const scanPresets = [0, 2, 5, 15, 30]
@@ -149,6 +151,31 @@ let unsubBatch: (() => void) | null = null
 let unsubScan: (() => void) | null = null
 let unsubUpdate: (() => void) | null = null
 let unsubPush: (() => void) | null = null
+let lastDutySummary = ''
+
+const syncAndroidDutyService = (enabled: boolean) => {
+  const wailsBridge = (window as any).wails
+  if (!wailsBridge) return
+
+  if (!enabled) {
+    lastDutySummary = ''
+    if (typeof wailsBridge.stopForegroundService === 'function') {
+      wailsBridge.stopForegroundService()
+    }
+    return
+  }
+
+  if (typeof wailsBridge.startForegroundService !== 'function') return
+
+  const ph = ((state.value.total_hash_th || 0) / 1000).toFixed(2)
+  const title = `Дежурный: ${state.value.total_count} ASIC • ${ph} PH/s`
+  const text = `Сбои: ${state.value.alarm_count} | Оффлайн: ${state.value.offline_count} • ${state.value.updated_at}`
+  const summaryKey = `${title}|${text}`
+  if (summaryKey === lastDutySummary) return
+  lastDutySummary = summaryKey
+
+  wailsBridge.startForegroundService(JSON.stringify({ title, text }))
+}
 
 const applyState = (raw: any) => {
   if (!raw || typeof raw !== 'object') return
@@ -157,6 +184,9 @@ const applyState = (raw: any) => {
     ...raw,
     logs: Array.isArray(raw.logs) ? raw.logs : [],
     sites: Array.isArray(raw.sites) ? raw.sites : []
+  }
+  if (pollingForm.value.duty_mode) {
+    syncAndroidDutyService(true)
   }
 }
 
@@ -260,8 +290,10 @@ const loadInitial = async () => {
       if (pollCfg) {
         pollingForm.value = {
           poll_interval_sec: pollCfg.poll_interval_sec || 30,
-          scan_interval_mins: pollCfg.scan_interval_mins ?? 5
+          scan_interval_mins: pollCfg.scan_interval_mins ?? 5,
+          duty_mode: Boolean(pollCfg.duty_mode)
         }
+        syncAndroidDutyService(pollingForm.value.duty_mode)
       }
     } catch (e) {
       console.warn('Не удалось загрузить интервалы опроса:', e)
@@ -413,10 +445,13 @@ const savePushSettings = async () => {
 const savePollingSettings = async () => {
   const payload: PollingSettings = {
     poll_interval_sec: Math.min(3600, Math.max(5, Number(pollingForm.value.poll_interval_sec) || 30)),
-    scan_interval_mins: Math.min(1440, Math.max(0, Number(pollingForm.value.scan_interval_mins) ?? 5))
+    scan_interval_mins: Math.min(1440, Math.max(0, Number(pollingForm.value.scan_interval_mins) ?? 5)),
+    duty_mode: Boolean(pollingForm.value.duty_mode)
   }
   pollingForm.value = { ...payload }
   await Call.ByName('asic-monitor/internal/service.FarmService.SavePollingSettings', payload)
+  lastDutySummary = ''
+  syncAndroidDutyService(payload.duty_mode)
   pollingSavedMsg.value = true
   setTimeout(() => (pollingSavedMsg.value = false), 2500)
 }
@@ -1090,7 +1125,7 @@ const vpnBadgeText = (sc: SiteConfig) => {
         </button>
       </section>
 
-      <!-- Карточка 3: Интервалы сканирования и опроса (экономия батареи) -->
+      <!-- Карточка 3: Интервалы сканирования и опроса + Режим Дежурный -->
       <section
         class="p-4 rounded-2xl border space-y-4"
         :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
@@ -1168,6 +1203,23 @@ const vpnBadgeText = (sc: SiteConfig) => {
             </div>
           </div>
         </div>
+
+        <label
+          class="flex items-center justify-between gap-3 p-3 rounded-xl border cursor-pointer select-none"
+          :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
+        >
+          <div>
+            <div class="text-sm font-bold">Режим «Дежурный» (фоновый сервис Android)</div>
+            <div class="text-[11px]" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+              Держит тихое уведомление в шторке и не даёт системе усыпить мониторинг при выключенном экране
+            </div>
+          </div>
+          <input
+            v-model="pollingForm.duty_mode"
+            type="checkbox"
+            class="w-5 h-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+          />
+        </label>
 
         <button
           type="button"

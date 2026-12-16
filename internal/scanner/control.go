@@ -33,7 +33,7 @@ func (e *Engine) tryAsicRsFFI(ip, user, pass, makeName, firmware, action string)
 		e.ffiMu.Unlock()
 	}()
 
-	authPairs := e.buildAuthCandidates(user, pass, makeName, firmware)
+	authPairs := e.buildAuthCandidates(ip, user, pass, makeName, firmware)
 
 	for _, pair := range authPairs {
 		e.ffiMu.Lock()

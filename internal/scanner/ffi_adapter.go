@@ -8,7 +8,8 @@ import (
 	"github.com/256foundation/asic-rs/go/asic_go"
 )
 
-func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID, ip, user, pass string) (MinerOutput, error) {
+func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID string, target PollTarget, user, pass string) (MinerOutput, error) {
+	ip := target.IP
 	e.ffiMu.Lock()
 	miner, err := f.GetMiner(ip)
 	e.ffiMu.Unlock()
@@ -22,7 +23,9 @@ func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID, ip, user, pass
 		e.ffiMu.Unlock()
 	}()
 
-	creds := e.buildAuthCandidates(user, pass, "", "")
+	creds := e.buildAuthCandidates(ip, user, pass, target.Make, target.Firmware)
+	cachedAuth, hasCached := e.getCachedAuth(ip)
+
 	var data *asic_go.MinerData
 	var lastDataErr error
 	var lastUser string
@@ -32,7 +35,11 @@ func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID, ip, user, pass
 		d, err := miner.GetData()
 		if err == nil && d != nil {
 			data = d
+			e.setCachedAuth(ip, c)
 			break
+		}
+		if hasCached && c == cachedAuth {
+			e.clearCachedAuth(ip)
 		}
 		lastUser = c.User
 		lastDataErr = err
@@ -73,7 +80,7 @@ func mapMinerDataToOutput(miner *asic_go.Miner, data *asic_go.MinerData, siteID,
 
 	var macStr string
 	if data.MAC != nil {
-		macStr = *data.MAC
+		macStr = strings.TrimSpace(*data.MAC)
 	}
 
 	return MinerOutput{

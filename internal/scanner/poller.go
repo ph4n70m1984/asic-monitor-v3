@@ -10,11 +10,19 @@ func (e *Engine) PollMiner(siteID, ip, user, pass string) (MinerOutput, error) {
 	f := e.newMinerFactory(18)
 	defer e.closeMinerFactory(f)
 
-	return e.pollWithFactory(f, siteID, ip, user, pass)
+	return e.pollWithFactory(f, siteID, PollTarget{IP: ip}, user, pass)
 }
 
 func (e *Engine) PollBatch(siteID string, ips []string, user, pass string, concurrency int) []MinerOutput {
-	if len(ips) == 0 {
+	targets := make([]PollTarget, len(ips))
+	for i, ip := range ips {
+		targets[i] = PollTarget{IP: ip}
+	}
+	return e.PollBatchTargets(siteID, targets, user, pass, concurrency)
+}
+
+func (e *Engine) PollBatchTargets(siteID string, targets []PollTarget, user, pass string, concurrency int) []MinerOutput {
+	if len(targets) == 0 {
 		return make([]MinerOutput, 0)
 	}
 	if concurrency <= 0 || concurrency > 16 {
@@ -24,20 +32,20 @@ func (e *Engine) PollBatch(siteID string, ips []string, user, pass string, concu
 	f := e.newMinerFactory(18)
 	defer e.closeMinerFactory(f)
 
-	results := make([]MinerOutput, len(ips))
+	results := make([]MinerOutput, len(targets))
 	sem := make(chan struct{}, concurrency)
 	var wg sync.WaitGroup
 
-	for i, ip := range ips {
+	for i, target := range targets {
 		wg.Add(1)
-		go func(idx int, targetIP string) {
+		go func(idx int, t PollTarget) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			res, _ := e.pollWithFactory(f, siteID, targetIP, user, pass)
+			res, _ := e.pollWithFactory(f, siteID, t, user, pass)
 			results[idx] = res
-		}(i, ip)
+		}(i, target)
 	}
 	wg.Wait()
 	return results

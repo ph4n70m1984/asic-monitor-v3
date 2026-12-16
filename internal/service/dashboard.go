@@ -51,7 +51,6 @@ func (s *FarmService) GetDashboardState() DashboardState {
 			Miners:       make([]MinerView, 0),
 		}
 
-		seenWorkers := make(map[string]bool)
 		seenIPs := make(map[string]bool)
 
 		for _, rec := range s.registry {
@@ -68,11 +67,12 @@ func (s *FarmService) GetDashboardState() DashboardState {
 			var uptimeSec int64
 			var hashrate float64
 			var isMining bool
-			var apiVer, macStr, lastErrStr string
+			var apiVer, lastErrStr string
 
 			makeName := rec.Make
 			modelName := rec.Model
 			fwName := rec.Firmware
+			macStr := rec.MAC
 
 			if isOnline {
 				if t.MinChipTemp != nil {
@@ -95,7 +95,9 @@ func (s *FarmService) GetDashboardState() DashboardState {
 				hashrate = t.HashrateTH
 				isMining = t.IsMining
 				apiVer = t.APIVersion
-				macStr = t.MAC
+				if t.MAC != "" {
+					macStr = t.MAC
+				}
 				if t.Make != "" {
 					makeName = t.Make
 				}
@@ -138,7 +140,6 @@ func (s *FarmService) GetDashboardState() DashboardState {
 				LastError:     lastErrStr,
 			}
 
-			seenWorkers[rec.Worker] = true
 			if rec.LastIP != "" {
 				seenIPs[rec.LastIP] = true
 			}
@@ -182,9 +183,6 @@ func (s *FarmService) GetDashboardState() DashboardState {
 			if wName == "" {
 				wName = ip
 			}
-			if seenWorkers[wName] {
-				continue
-			}
 
 			var minTempVal, tempVal, pwrVal float64
 			if t.MinChipTemp != nil {
@@ -211,6 +209,7 @@ func (s *FarmService) GetDashboardState() DashboardState {
 				Model:       t.Model,
 				Make:        t.Make,
 				Firmware:    t.Firmware,
+				MAC:         t.MAC,
 				HashrateTH:  t.HashrateTH,
 				MinChipTemp: minTempVal,
 				MaxChipTemp: tempVal,
