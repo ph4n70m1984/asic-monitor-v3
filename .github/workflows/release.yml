@@ -49,7 +49,7 @@ jobs:
       - name: Build Rust FFI for Windows
         if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
         working-directory: third_party/asic-rs
-        run: cargo build --release -p asic-rs
+        run: cargo build --release -p asic-rs --no-default-features
 
       - name: Build Windows EXE
         shell: pwsh
@@ -144,7 +144,8 @@ jobs:
           CC_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
           CXX_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++
           CFLAGS_aarch64_linux_android: "--target=aarch64-linux-android35"
-        run: cargo build --release --target aarch64-linux-android -p asic-rs
+          AWS_LC_SYS_EXTERNAL_BINDGEN: "0"
+        run: cargo build --release --target aarch64-linux-android -p asic-rs --no-default-features
 
       - name: Build libwails.so and APK
         shell: bash
@@ -160,8 +161,8 @@ jobs:
             CXX="$NDK_BIN/aarch64-linux-android35-clang++" \
             go build -buildmode=c-shared -tags "production,android" -ldflags="-s -w" -o "$JNI_DIR/libwails.so" .
 
-          RUST_SO="third_party/asic-rs/target/aarch64-linux-android/release/libasic_rs_ffi.so"
-          if [ -f "$RUST_SO" ]; then
+          RUST_SO=$(find third_party/asic-rs/target/aarch64-linux-android/release -maxdepth 1 -name "libasic*.so" | head -n 1)
+          if [ -n "$RUST_SO" ] && [ -f "$RUST_SO" ]; then
             cp "$RUST_SO" "$JNI_DIR/"
           fi
 
