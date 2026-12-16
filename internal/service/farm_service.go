@@ -334,7 +334,7 @@ func (s *FarmService) SavePushSettings(ps notify.PushSettings) error {
 	if !ps.Enabled {
 		stateLabel = "выключены"
 	}
-	s.addLog(fmt.Sprintf("Настройки пушей обновлены: %s, порог оффлайна %d мин, повтор не чаще %d мин", stateLabel, ps.OfflineDelayMins, ps.CooldownMins))
+	s.addLog(fmt.Sprintf("Настройки пушей обновлены: %s, порог проблемы %d мин, повтор не чаще %d мин", stateLabel, ps.OfflineDelayMins, ps.CooldownMins))
 	return nil
 }
 
@@ -714,6 +714,9 @@ func (s *FarmService) pollAllKnown() {
 		var alertItems []notify.AlertItem
 		for _, sg := range state.Sites {
 			for _, m := range sg.Miners {
+				if !m.Online && m.LastSeenUnix == 0 {
+					continue
+				}
 				alertItems = append(alertItems, notify.AlertItem{
 					IP:          m.IP,
 					SiteID:      sg.ID,

@@ -29,9 +29,10 @@ type PushSettings struct {
 
 type workerAlertState struct {
 	inProblem    bool
+	problemKind  string
 	reason       string
 	lastNotif    time.Time
-	offlineSince time.Time
+	problemSince time.Time
 }
 
 type PushManager struct {
@@ -94,24 +95,17 @@ func (p *PushManager) UpdateSettings(s PushSettings) {
 	p.cooldown = time.Duration(s.CooldownMins) * time.Minute
 }
 
-func evaluateProblem(it AlertItem, offlineFor, offlineDelay time.Duration) (hasProblem bool, reason string) {
+func detectCondition(it AlertItem) (hasProblem bool, kind string, reason string) {
 	if !it.Online {
-		if offlineFor < offlineDelay {
-			return false, ""
-		}
-		mins := int(offlineFor.Minutes())
-		if mins > 0 {
-			return true, fmt.Sprintf("ОФФЛАЙН %d мин (нет связи с %s)", mins, it.IP)
-		}
-		return true, fmt.Sprintf("ОФФЛАЙН (нет связи с %s)", it.IP)
+		return true, "offline", fmt.Sprintf("ОФФЛАЙН (нет связи с %s)", it.IP)
 	}
 	if it.AlarmTemp > 0 && it.MaxChipTemp > it.AlarmTemp {
-		return true, fmt.Sprintf("ПЕРЕГРЕВ %.1f°C (порог %.0f°C)", it.MaxChipTemp, it.AlarmTemp)
+		return true, "temp", fmt.Sprintf("ПЕРЕГРЕВ %.1f°C (порог %.0f°C)", it.MaxChipTemp, it.AlarmTemp)
 	}
 	if it.IsMining && it.MinHashrate > 0 && it.HashrateTH < it.MinHashrate {
-		return true, fmt.Sprintf("НИЗКИЙ ХЕШРЕЙТ %.0f TH/s (мин. %.0f TH/s)", it.HashrateTH, it.MinHashrate)
+		return true, "hashrate", fmt.Sprintf("НИЗКИЙ ХЕШРЕЙТ %.0f TH/s (мин. %.0f TH/s)", it.HashrateTH, it.MinHashrate)
 	}
-	return false, ""
+	return false, "", ""
 }
 
 func (p *PushManager) Check(items []AlertItem) {
@@ -133,6 +127,16 @@ func (p *PushManager) Check(items []AlertItem) {
 			workerName = it.IP
 		}
 		key := it.SiteID + "::" + workerName
+		ipKey := it.SiteID + "::" + it.IP
+
+		if workerName != it.IP {
+			if oldSt, hasOld := p.states[ipKey]; hasOld {
+				if _, hasNew := p.states[key]; !hasNew {
+					p.states[key] = oldSt
+				}
+				delete(p.states, ipKey)
+			}
+		}
 
 		st, exists := p.states[key]
 		if !exists {
@@ -140,37 +144,47 @@ func (p *PushManager) Check(items []AlertItem) {
 			p.states[key] = st
 		}
 
-		var offlineFor time.Duration
-		if !it.Online {
-			if st.offlineSince.IsZero() {
-				st.offlineSince = now
+		hasProblem, kind, reason := detectCondition(it)
+
+		if hasProblem {
+			if st.problemSince.IsZero() || st.problemKind != kind {
+				st.problemSince = now
+				st.problemKind = kind
 			}
-			offlineFor = now.Sub(st.offlineSince)
-		} else {
-			st.offlineSince = time.Time{}
-		}
 
-		problem, reason := evaluateProblem(it, offlineFor, p.offlineDelay)
+			elapsed := now.Sub(st.problemSince)
+			if elapsed < p.offlineDelay {
+				continue
+			}
 
-		if problem {
-			isSameKind := st.inProblem && ((!it.Online && st.reason != "") || (st.reason == reason))
-			if !st.inProblem || !isSameKind || now.Sub(st.lastNotif) >= p.cooldown {
+			if !st.inProblem || now.Sub(st.lastNotif) >= p.cooldown {
 				st.inProblem = true
 				st.reason = reason
 				st.lastNotif = now
 
+				mins := int(elapsed.Minutes())
+				detail := reason
+				if mins > 0 {
+					detail = fmt.Sprintf("%s • %d мин", reason, mins)
+				}
+
 				title := fmt.Sprintf("🔴 ПРОБЛЕМА: %s (%s)", workerName, it.SiteName)
-				body := fmt.Sprintf("%s • IP: %s", reason, it.IP)
+				body := fmt.Sprintf("%s • IP: %s", detail, it.IP)
 				p.sendColoredNotification(key+"_alarm", title, body, "#DC2626")
 			}
-		} else if st.inProblem {
-			st.inProblem = false
-			st.reason = ""
-			st.lastNotif = now
+		} else {
+			st.problemSince = time.Time{}
+			st.problemKind = ""
 
-			title := fmt.Sprintf("🟢 ВОССТАНОВЛЕН: %s (%s)", workerName, it.SiteName)
-			body := fmt.Sprintf("В сети • %.0f TH/s • %.1f°C • IP: %s", it.HashrateTH, it.MaxChipTemp, it.IP)
-			p.sendColoredNotification(key+"_recover", title, body, "#16A34A")
+			if st.inProblem {
+				st.inProblem = false
+				st.reason = ""
+				st.lastNotif = now
+
+				title := fmt.Sprintf("🟢 ВОССТАНОВЛЕН: %s (%s)", workerName, it.SiteName)
+				body := fmt.Sprintf("В сети • %.0f TH/s • %.1f°C • IP: %s", it.HashrateTH, it.MaxChipTemp, it.IP)
+				p.sendColoredNotification(key+"_recover", title, body, "#16A34A")
+			}
 		}
 	}
 }

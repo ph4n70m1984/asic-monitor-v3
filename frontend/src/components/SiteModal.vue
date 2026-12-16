@@ -28,7 +28,7 @@ const emit = defineEmits<{
 const form = ref<SiteConfig>({
   id: props.site?.id || `site-${Date.now()}`,
   name: props.site?.name || '',
-  cidr: props.site?.cidr || '192.168.124.0/24',
+  cidr: props.site?.cidr || '192.168.2.0/24',
   user: props.site?.user || '',
   pass: props.site?.pass || '',
   enabled: props.site?.enabled ?? true,
