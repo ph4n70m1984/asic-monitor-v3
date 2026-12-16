@@ -7,7 +7,7 @@ import (
 )
 
 func (e *Engine) PollMiner(siteID, ip, user, pass string) (MinerOutput, error) {
-	f := e.newMinerFactory(18)
+	f := e.newMinerFactory(25, 6)
 	defer e.closeMinerFactory(f)
 
 	return e.pollWithFactory(f, siteID, PollTarget{IP: ip}, user, pass)
@@ -29,7 +29,7 @@ func (e *Engine) PollBatchTargets(siteID string, targets []PollTarget, user, pas
 		concurrency = 2
 	}
 
-	f := e.newMinerFactory(18)
+	f := e.newMinerFactory(25, 6)
 	defer e.closeMinerFactory(f)
 
 	results := make([]MinerOutput, len(targets))
@@ -51,10 +51,14 @@ func (e *Engine) PollBatchTargets(siteID string, targets []PollTarget, user, pas
 	return results
 }
 
-func (e *Engine) newMinerFactory(timeoutSecs uint64) *asic_go.MinerFactory {
+func (e *Engine) newMinerFactory(identTimeoutSecs, connTimeoutSecs uint64) *asic_go.MinerFactory {
 	e.ffiMu.Lock()
 	defer e.ffiMu.Unlock()
-	return asic_go.NewMinerFactory().WithIdentificationTimeoutSecs(timeoutSecs)
+	return asic_go.NewMinerFactory().
+		WithIdentificationTimeoutSecs(identTimeoutSecs).
+		WithConnectivityTimeoutSecs(connTimeoutSecs).
+		WithConnectivityRetries(2).
+		WithPortCheck(true)
 }
 
 func (e *Engine) closeMinerFactory(f *asic_go.MinerFactory) {

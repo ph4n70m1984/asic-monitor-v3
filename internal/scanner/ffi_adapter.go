@@ -4,15 +4,26 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/256foundation/asic-rs/go/asic_go"
 )
 
 func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID string, target PollTarget, user, pass string) (MinerOutput, error) {
 	ip := target.IP
+
 	e.ffiMu.Lock()
 	miner, err := f.GetMiner(ip)
 	e.ffiMu.Unlock()
+
+	if err != nil {
+		// Повторная попытка идентификации после прогрева маршрута/ARP/WG-туннеля
+		time.Sleep(400 * time.Millisecond)
+		e.ffiMu.Lock()
+		miner, err = f.GetMiner(ip)
+		e.ffiMu.Unlock()
+	}
+
 	if err != nil {
 		errMsg := fmt.Sprintf("идентификация (GetMiner): %v", err)
 		return MinerOutput{IP: ip, SiteID: siteID, Online: false, LastError: errMsg}, err
