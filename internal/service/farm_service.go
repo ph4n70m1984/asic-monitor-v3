@@ -120,6 +120,7 @@ type MinerView struct {
 	IsAlarm       bool    `json:"is_alarm"`
 	IsHot         bool    `json:"is_hot"`
 	Online        bool    `json:"online"`
+	LastError     string  `json:"last_error,omitempty"`
 }
 
 type SiteGroupView struct {
@@ -184,6 +185,7 @@ type FarmService struct {
 	registry            map[string]WorkerRecord
 	telemetry           map[string]scanner.MinerOutput
 	failStreak          map[string]int
+	lastLoggedPollErr   map[string]string
 	logs                []string
 	sitesPath           string
 	vpnsPath            string
@@ -233,6 +235,7 @@ func NewFarmService(notifier *notifications.NotificationService) *FarmService {
 		registry:            make(map[string]WorkerRecord),
 		telemetry:           make(map[string]scanner.MinerOutput),
 		failStreak:          make(map[string]int),
+		lastLoggedPollErr:   make(map[string]string),
 		logs:                make([]string, 0),
 		sitesPath:           filepath.Join(appDir, "sites.json"),
 		vpnsPath:            filepath.Join(appDir, "vpns.json"),
@@ -515,11 +518,29 @@ func (s *FarmService) ReconnectVPN() (string, error) {
 func (s *FarmService) RemoveWorker(siteID, worker string) {
 	s.mu.Lock()
 	k := workerKey(siteID, worker)
+	targetIP := worker
 	if rec, ok := s.registry[k]; ok {
+		if rec.LastIP != "" {
+			targetIP = rec.LastIP
+		}
 		delete(s.telemetry, rec.LastIP)
 		delete(s.failStreak, rec.LastIP)
+		delete(s.lastLoggedPollErr, rec.LastIP)
 		delete(s.registry, k)
 		s.saveRegistryLocked()
+	}
+	delete(s.telemetry, targetIP)
+	delete(s.failStreak, targetIP)
+	delete(s.lastLoggedPollErr, targetIP)
+
+	if list, ok := s.knownIPs[siteID]; ok {
+		filtered := list[:0]
+		for _, ip := range list {
+			if ip != targetIP && ip != worker {
+				filtered = append(filtered, ip)
+			}
+		}
+		s.knownIPs[siteID] = filtered
 	}
 	s.mu.Unlock()
 	s.addLog(fmt.Sprintf("Воркер %s удалён из реестра мониторинга", worker))
@@ -632,6 +653,13 @@ func (s *FarmService) scanSingleSiteLocked(site SiteConfig) {
 			merged = append(merged, ip)
 		}
 	}
+	// Сохраняем ранее обнаруженные в текущей сессии IP, чтобы не терять медленные машины
+	for _, prevIP := range s.knownIPs[site.ID] {
+		if prevIP != "" && !ipSet[prevIP] {
+			ipSet[prevIP] = true
+			merged = append(merged, prevIP)
+		}
+	}
 	for _, rec := range s.registry {
 		if rec.SiteID == site.ID && rec.LastIP != "" && !ipSet[rec.LastIP] {
 			ipSet[rec.LastIP] = true
@@ -649,7 +677,7 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 		return
 	}
 
-	const chunkSize = 3
+	const chunkSize = 2
 	const maxConsecutiveFails = 3
 
 	for start := 0; start < len(ips); start += chunkSize {
@@ -670,12 +698,16 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 			}
 		}
 		if len(retryIPs) > 0 {
-			time.Sleep(250 * time.Millisecond)
-			retried := s.engine.PollBatch(site.ID, retryIPs, site.User, site.Pass, 2)
+			time.Sleep(350 * time.Millisecond)
+			retried := s.engine.PollBatch(site.ID, retryIPs, site.User, site.Pass, 1)
 			for _, rItem := range retried {
 				if rItem.Online {
 					if idx, ok := retryIdx[rItem.IP]; ok {
 						batch[idx] = rItem
+					}
+				} else if rItem.LastError != "" {
+					if idx, ok := retryIdx[rItem.IP]; ok {
+						batch[idx].LastError = rItem.LastError
 					}
 				}
 			}
@@ -683,11 +715,13 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 
 		registryDirty := false
 		nowUnix := time.Now().Unix()
+		var diagLogs []string
 
 		s.mu.Lock()
 		for _, item := range batch {
 			if item.Online {
 				s.failStreak[item.IP] = 0
+				delete(s.lastLoggedPollErr, item.IP)
 				s.telemetry[item.IP] = item
 
 				wName := item.WorkerShort
@@ -729,6 +763,11 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 						item.Firmware = prev.Firmware
 					}
 					s.telemetry[item.IP] = item
+
+					if item.LastError != "" && s.lastLoggedPollErr[item.IP] != item.LastError {
+						s.lastLoggedPollErr[item.IP] = item.LastError
+						diagLogs = append(diagLogs, fmt.Sprintf("[%s] %s: %s", site.Name, item.IP, item.LastError))
+					}
 				}
 			}
 		}
@@ -736,6 +775,10 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 			s.saveRegistryLocked()
 		}
 		s.mu.Unlock()
+
+		for _, msg := range diagLogs {
+			s.addLog(msg)
+		}
 
 		s.emitStateNow()
 	}
@@ -920,7 +963,7 @@ func (s *FarmService) GetDashboardState() DashboardState {
 			var uptimeSec int64
 			var hashrate float64
 			var isMining bool
-			var apiVer, macStr string
+			var apiVer, macStr, lastErrStr string
 
 			makeName := rec.Make
 			modelName := rec.Model
@@ -957,6 +1000,8 @@ func (s *FarmService) GetDashboardState() DashboardState {
 				if t.Firmware != "" {
 					fwName = t.Firmware
 				}
+			} else if hasTel {
+				lastErrStr = t.LastError
 			}
 
 			isAlarm := !isOnline || (isMining && hashrate < th.MinHashrateTH) || tempVal > th.AlarmTempC
@@ -985,6 +1030,7 @@ func (s *FarmService) GetDashboardState() DashboardState {
 				IsAlarm:       isAlarm,
 				IsHot:         isHot,
 				Online:        isOnline,
+				LastError:     lastErrStr,
 			}
 
 			seenWorkers[rec.Worker] = true
@@ -1049,8 +1095,9 @@ func (s *FarmService) GetDashboardState() DashboardState {
 				pwrVal = *t.Wattage
 			}
 
-			isAlarm := ok && (!t.Online || (t.IsMining && t.HashrateTH < th.MinHashrateTH) || tempVal > th.AlarmTempC)
-			isHot := ok && tempVal >= th.HotTempC
+			isOnline := ok && t.Online
+			isAlarm := !isOnline || (t.IsMining && t.HashrateTH < th.MinHashrateTH) || tempVal > th.AlarmTempC
+			isHot := isOnline && tempVal >= th.HotTempC
 
 			mv := MinerView{
 				IP:          ip,
@@ -1066,12 +1113,13 @@ func (s *FarmService) GetDashboardState() DashboardState {
 				IsMining:    t.IsMining,
 				IsAlarm:     isAlarm,
 				IsHot:       isHot,
-				Online:      t.Online,
+				Online:      isOnline,
+				LastError:   t.LastError,
 			}
 
 			group.TotalCount++
 			dash.TotalCount++
-			if ok && !t.Online {
+			if !isOnline {
 				group.OfflineCount++
 				dash.OfflineCount++
 			} else if mv.IsMining && mv.HashrateTH > 0.5 {

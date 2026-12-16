@@ -56,6 +56,7 @@ type MinerOutput struct {
 	CanPause      bool     `json:"can_pause"`
 	CanResume     bool     `json:"can_resume"`
 	Online        bool     `json:"online"`
+	LastError     string   `json:"last_error,omitempty"`
 }
 
 type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -114,7 +115,7 @@ func ExpandCIDR(cidr string) ([]string, error) {
 }
 
 func (e *Engine) probeMinerCmd(targetIP, cmdJSON string) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 	defer cancel()
 
 	conn, err := e.dial(ctx, "tcp", net.JoinHostPort(targetIP, "4028"))
@@ -123,7 +124,7 @@ func (e *Engine) probeMinerCmd(targetIP, cmdJSON string) bool {
 	}
 	defer conn.Close()
 
-	_ = conn.SetDeadline(time.Now().Add(1800 * time.Millisecond))
+	_ = conn.SetDeadline(time.Now().Add(2500 * time.Millisecond))
 
 	if _, err := conn.Write([]byte(cmdJSON + "\n")); err != nil {
 		return false
@@ -176,7 +177,7 @@ func (e *Engine) ScanSubnetsWithProgress(subnets []string, onProgress func(done,
 	var doneCount atomic.Int32
 	var foundCount atomic.Int32
 
-	sem := make(chan struct{}, 64)
+	sem := make(chan struct{}, 32)
 	var wg sync.WaitGroup
 
 	for _, ip := range allIPs {
@@ -263,7 +264,7 @@ func (e *Engine) buildAuthCandidates(user, pass, makeName, firmware string) []Cr
 
 func (e *Engine) PollMiner(siteID, ip, user, pass string) (MinerOutput, error) {
 	e.ffiMu.Lock()
-	f := asic_go.NewMinerFactory().WithIdentificationTimeoutSecs(12)
+	f := asic_go.NewMinerFactory().WithIdentificationTimeoutSecs(18)
 	e.ffiMu.Unlock()
 	defer func() {
 		e.ffiMu.Lock()
@@ -279,7 +280,8 @@ func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID, ip, user, pass
 	miner, err := f.GetMiner(ip)
 	e.ffiMu.Unlock()
 	if err != nil {
-		return MinerOutput{IP: ip, SiteID: siteID, Online: false}, err
+		errMsg := fmt.Sprintf("идентификация (GetMiner): %v", err)
+		return MinerOutput{IP: ip, SiteID: siteID, Online: false, LastError: errMsg}, err
 	}
 	defer func() {
 		e.ffiMu.Lock()
@@ -289,6 +291,9 @@ func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID, ip, user, pass
 
 	creds := e.buildAuthCandidates(user, pass, "", "")
 	var data *asic_go.MinerData
+	var lastDataErr error
+	var lastUser string
+
 	for _, c := range creds {
 		_ = miner.SetAuth(c.User, c.Pass)
 		d, err := miner.GetData()
@@ -296,9 +301,12 @@ func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID, ip, user, pass
 			data = d
 			break
 		}
+		lastUser = c.User
+		lastDataErr = err
 	}
 	if data == nil {
-		return MinerOutput{IP: ip, SiteID: siteID, Online: false}, fmt.Errorf("не удалось получить данные от %s", ip)
+		errMsg := fmt.Sprintf("нет данных (GetData, последний логин '%s'): %v", lastUser, lastDataErr)
+		return MinerOutput{IP: ip, SiteID: siteID, Online: false, LastError: errMsg}, fmt.Errorf("%s", errMsg)
 	}
 
 	hashrate, _ := data.HashrateTH()
@@ -434,11 +442,11 @@ func (e *Engine) PollBatch(siteID string, ips []string, user, pass string, concu
 		return make([]MinerOutput, 0)
 	}
 	if concurrency <= 0 || concurrency > 16 {
-		concurrency = 4
+		concurrency = 2
 	}
 
 	e.ffiMu.Lock()
-	f := asic_go.NewMinerFactory().WithIdentificationTimeoutSecs(12)
+	f := asic_go.NewMinerFactory().WithIdentificationTimeoutSecs(18)
 	e.ffiMu.Unlock()
 	defer func() {
 		e.ffiMu.Lock()
@@ -474,7 +482,7 @@ func (e *Engine) ExecuteAction(ip, user, pass, makeName, firmware, action string
 
 func (e *Engine) tryAsicRsFFI(ip, user, pass, makeName, firmware, action string) bool {
 	e.ffiMu.Lock()
-	f := asic_go.NewMinerFactory().WithIdentificationTimeoutSecs(6)
+	f := asic_go.NewMinerFactory().WithIdentificationTimeoutSecs(8)
 	e.ffiMu.Unlock()
 	defer func() {
 		e.ffiMu.Lock()
