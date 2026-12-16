@@ -20,6 +20,17 @@ import (
 	"github.com/256foundation/asic-rs/go/asic_go"
 )
 
+type CredPair struct {
+	User string `json:"user"`
+	Pass string `json:"pass"`
+}
+
+type VendorCredentials struct {
+	Bitmain    CredPair `json:"bitmain"`
+	Whatsminer CredPair `json:"whatsminer"`
+	Vnish      CredPair `json:"vnish"`
+}
+
 type MinerOutput struct {
 	IP            string   `json:"ip"`
 	SiteID        string   `json:"site_id"`
@@ -50,8 +61,10 @@ type MinerOutput struct {
 type DialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
 type Engine struct {
-	dial  DialFunc
-	ffiMu sync.Mutex
+	dial    DialFunc
+	ffiMu   sync.Mutex
+	credsMu sync.RWMutex
+	creds   VendorCredentials
 }
 
 func NewEngine(dial DialFunc) *Engine {
@@ -59,7 +72,26 @@ func NewEngine(dial DialFunc) *Engine {
 		var d net.Dialer
 		dial = d.DialContext
 	}
-	return &Engine{dial: dial}
+	return &Engine{
+		dial: dial,
+		creds: VendorCredentials{
+			Bitmain:    CredPair{User: "root", Pass: "root"},
+			Whatsminer: CredPair{User: "super", Pass: "super"},
+			Vnish:      CredPair{User: "admin", Pass: "admin"},
+		},
+	}
+}
+
+func (e *Engine) SetVendorCredentials(vc VendorCredentials) {
+	e.credsMu.Lock()
+	e.creds = vc
+	e.credsMu.Unlock()
+}
+
+func (e *Engine) GetVendorCredentials() VendorCredentials {
+	e.credsMu.RLock()
+	defer e.credsMu.RUnlock()
+	return e.creds
 }
 
 func ExpandCIDR(cidr string) ([]string, error) {
@@ -178,8 +210,10 @@ func (e *Engine) ScanSubnets(subnets []string) []string {
 	return e.ScanSubnetsWithProgress(subnets, nil)
 }
 
-func buildAuthCandidates(user, pass, makeName, firmware string) []struct{ u, p string } {
-	var list []struct{ u, p string }
+func (e *Engine) buildAuthCandidates(user, pass, makeName, firmware string) []CredPair {
+	vc := e.GetVendorCredentials()
+
+	var list []CredPair
 	seen := make(map[string]bool)
 	add := func(u, p string) {
 		if u == "" {
@@ -188,25 +222,37 @@ func buildAuthCandidates(user, pass, makeName, firmware string) []struct{ u, p s
 		key := u + "\x00" + p
 		if !seen[key] {
 			seen[key] = true
-			list = append(list, struct{ u, p string }{u, p})
+			list = append(list, CredPair{User: u, Pass: p})
 		}
 	}
 
 	fwLow := strings.ToLower(firmware)
 	makeLow := strings.ToLower(makeName)
 
-	if user != "" && pass != "" {
+	// 1. Явно заданные креды площадки имеют высший приоритет
+	if user != "" || pass != "" {
 		add(user, pass)
 	}
+
+	// 2. Креды определённого вендора/прошивки из глобальных настроек
 	if strings.Contains(fwLow, "vnish") {
-		add("admin", "admin")
+		add(vc.Vnish.User, vc.Vnish.Pass)
 	}
 	if strings.Contains(makeLow, "bitmain") || strings.Contains(makeLow, "antminer") {
-		add("root", "root")
+		add(vc.Bitmain.User, vc.Bitmain.Pass)
+	}
+	if strings.Contains(makeLow, "whatsminer") || strings.Contains(makeLow, "microbt") {
+		add(vc.Whatsminer.User, vc.Whatsminer.Pass)
 	}
 
-	add("admin", "admin")
+	// 3. Все сохранённые пользовательские пары по вендорам
+	add(vc.Bitmain.User, vc.Bitmain.Pass)
+	add(vc.Vnish.User, vc.Vnish.Pass)
+	add(vc.Whatsminer.User, vc.Whatsminer.Pass)
+
+	// 4. Заводские значения по умолчанию как резерв
 	add("root", "root")
+	add("admin", "admin")
 	if pass != "" {
 		add("super", pass)
 	}
@@ -241,10 +287,10 @@ func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID, ip, user, pass
 		e.ffiMu.Unlock()
 	}()
 
-	creds := buildAuthCandidates(user, pass, "", "")
+	creds := e.buildAuthCandidates(user, pass, "", "")
 	var data *asic_go.MinerData
 	for _, c := range creds {
-		_ = miner.SetAuth(c.u, c.p)
+		_ = miner.SetAuth(c.User, c.Pass)
 		d, err := miner.GetData()
 		if err == nil && d != nil {
 			data = d
@@ -436,7 +482,7 @@ func (e *Engine) tryAsicRsFFI(ip, user, pass, makeName, firmware, action string)
 		e.ffiMu.Unlock()
 	}()
 
-	authPairs := buildAuthCandidates(user, pass, makeName, firmware)
+	authPairs := e.buildAuthCandidates(user, pass, makeName, firmware)
 
 	for _, pair := range authPairs {
 		e.ffiMu.Lock()
@@ -445,7 +491,7 @@ func (e *Engine) tryAsicRsFFI(ip, user, pass, makeName, firmware, action string)
 		if err != nil {
 			return false
 		}
-		_ = miner.SetAuth(pair.u, pair.p)
+		_ = miner.SetAuth(pair.User, pair.Pass)
 
 		var ok bool
 		switch action {
@@ -562,6 +608,14 @@ func (e *Engine) executeWhatsminerV3Direct(ip, user, password, action string) er
 		return err
 	}
 
+	vc := e.GetVendorCredentials()
+	if user == "" {
+		user = vc.Whatsminer.User
+	}
+	if password == "" {
+		password = vc.Whatsminer.Pass
+	}
+
 	cmdName := "set.miner.service"
 	var paramsToTry []string
 	switch action {
@@ -573,54 +627,69 @@ func (e *Engine) executeWhatsminerV3Direct(ip, user, password, action string) er
 		paramsToTry = []string{"restart"}
 	}
 
-	accounts := []string{user}
-	if user != "super" {
-		accounts = append(accounts, "super")
+	var accounts []string
+	seenAcc := make(map[string]bool)
+	for _, a := range []string{user, vc.Whatsminer.User, "super"} {
+		if a != "" && !seenAcc[a] {
+			seenAcc[a] = true
+			accounts = append(accounts, a)
+		}
+	}
+
+	var passwords []string
+	seenPass := make(map[string]bool)
+	for _, p := range []string{password, vc.Whatsminer.Pass, "super"} {
+		if p != "" && !seenPass[p] {
+			seenPass[p] = true
+			passwords = append(passwords, p)
+		}
 	}
 
 	for _, acc := range accounts {
-		for _, pStr := range paramsToTry {
-			for mode := 0; mode <= 2; mode++ {
-				ts := time.Now().Unix()
-				strToHash := fmt.Sprintf("%s%s%s%d", cmdName, password, salt, ts)
-				sha256Data := sha256.Sum256([]byte(strToHash))
-				token := base64.StdEncoding.EncodeToString(sha256Data[:])[:8]
+		for _, pwd := range passwords {
+			for _, pStr := range paramsToTry {
+				for mode := 0; mode <= 2; mode++ {
+					ts := time.Now().Unix()
+					strToHash := fmt.Sprintf("%s%s%s%d", cmdName, pwd, salt, ts)
+					sha256Data := sha256.Sum256([]byte(strToHash))
+					token := base64.StdEncoding.EncodeToString(sha256Data[:])[:8]
 
-				var finalParam string
-				switch mode {
-				case 0:
-					finalParam = pStr
-				case 1:
-					enc, _ := aesEncryptPKCS7([]byte(pStr), sha256Data[:])
-					finalParam = base64.StdEncoding.EncodeToString(enc)
-				case 2:
-					jsonBytes, _ := json.Marshal(pStr)
-					enc, _ := aesEncryptPKCS7(jsonBytes, sha256Data[:])
-					finalParam = base64.StdEncoding.EncodeToString(enc)
-				}
+					var finalParam string
+					switch mode {
+					case 0:
+						finalParam = pStr
+					case 1:
+						enc, _ := aesEncryptPKCS7([]byte(pStr), sha256Data[:])
+						finalParam = base64.StdEncoding.EncodeToString(enc)
+					case 2:
+						jsonBytes, _ := json.Marshal(pStr)
+						enc, _ := aesEncryptPKCS7(jsonBytes, sha256Data[:])
+						finalParam = base64.StdEncoding.EncodeToString(enc)
+					}
 
-				payload := map[string]any{
-					"cmd":     cmdName,
-					"ts":      ts,
-					"token":   token,
-					"account": acc,
-					"param":   finalParam,
-				}
+					payload := map[string]any{
+						"cmd":     cmdName,
+						"ts":      ts,
+						"token":   token,
+						"account": acc,
+						"param":   finalParam,
+					}
 
-				resp, _, err := e.sendSingleTCP(ip, payload)
-				if err != nil {
+					resp, _, err := e.sendSingleTCP(ip, payload)
+					if err != nil {
+						time.Sleep(150 * time.Millisecond)
+						continue
+					}
+
+					code, hasCode := resp["code"].(float64)
+					status, _ := resp["STATUS"].(string)
+					msg, _ := resp["msg"].(string)
+
+					if (hasCode && code == 0) || status == "S" || strings.EqualFold(msg, "ok") {
+						return nil
+					}
 					time.Sleep(150 * time.Millisecond)
-					continue
 				}
-
-				code, hasCode := resp["code"].(float64)
-				status, _ := resp["STATUS"].(string)
-				msg, _ := resp["msg"].(string)
-
-				if (hasCode && code == 0) || status == "S" || strings.EqualFold(msg, "ok") {
-					return nil
-				}
-				time.Sleep(150 * time.Millisecond)
 			}
 		}
 	}

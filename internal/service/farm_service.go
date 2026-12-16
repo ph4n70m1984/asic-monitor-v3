@@ -178,6 +178,7 @@ type FarmService struct {
 	thresholds          MonitorThresholds
 	pushSettings        notify.PushSettings
 	pollingSettings     PollingSettings
+	vendorCreds         scanner.VendorCredentials
 	pollingUpdatedCh    chan struct{}
 	knownIPs            map[string][]string
 	registry            map[string]WorkerRecord
@@ -189,8 +190,17 @@ type FarmService struct {
 	thresholdsPath      string
 	pushSettingsPath    string
 	pollingSettingsPath string
+	vendorCredsPath     string
 	registryPath        string
 	cancel              context.CancelFunc
+}
+
+func defaultVendorCredentials() scanner.VendorCredentials {
+	return scanner.VendorCredentials{
+		Bitmain:    scanner.CredPair{User: "root", Pass: "root"},
+		Whatsminer: scanner.CredPair{User: "super", Pass: "super"},
+		Vnish:      scanner.CredPair{User: "admin", Pass: "admin"},
+	}
 }
 
 func NewFarmService(notifier *notifications.NotificationService) *FarmService {
@@ -217,6 +227,7 @@ func NewFarmService(notifier *notifications.NotificationService) *FarmService {
 			PollIntervalSec:  30,
 			ScanIntervalMins: 5,
 		},
+		vendorCreds:         defaultVendorCredentials(),
 		pollingUpdatedCh:    make(chan struct{}, 1),
 		knownIPs:            make(map[string][]string),
 		registry:            make(map[string]WorkerRecord),
@@ -228,10 +239,12 @@ func NewFarmService(notifier *notifications.NotificationService) *FarmService {
 		thresholdsPath:      filepath.Join(appDir, "thresholds.json"),
 		pushSettingsPath:    filepath.Join(appDir, "push_settings.json"),
 		pollingSettingsPath: filepath.Join(appDir, "polling_settings.json"),
+		vendorCredsPath:     filepath.Join(appDir, "vendor_creds.json"),
 		registryPath:        filepath.Join(appDir, "workers_registry.json"),
 	}
 	svc.addLog("Каталог конфигурации: " + appDir)
 	svc.loadFromDisk()
+	svc.engine.SetVendorCredentials(svc.vendorCreds)
 	return svc
 }
 
@@ -309,6 +322,30 @@ func (s *FarmService) ServiceShutdown() error {
 	if s.cancel != nil {
 		s.cancel()
 	}
+	return nil
+}
+
+func (s *FarmService) GetVendorCredentials() scanner.VendorCredentials {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.vendorCreds
+}
+
+func (s *FarmService) SaveVendorCredentials(vc scanner.VendorCredentials) error {
+	s.mu.Lock()
+	s.vendorCreds = vc
+	writeErr := s.writeJSONFile(s.vendorCredsPath, vc)
+	s.mu.Unlock()
+
+	s.engine.SetVendorCredentials(vc)
+
+	if writeErr != nil {
+		s.addLog(fmt.Sprintf("Ошибка записи паролей ASIC: %v", writeErr))
+		return writeErr
+	}
+
+	s.addLog(fmt.Sprintf("Пароли ASIC обновлены (Bitmain: %s, Whatsminer: %s, Vnish: %s)", vc.Bitmain.User, vc.Whatsminer.User, vc.Vnish.User))
+	go s.pollAllKnown()
 	return nil
 }
 
@@ -1312,6 +1349,17 @@ func (s *FarmService) findMinerContext(ip string) (user, pass, makeName, firmwar
 			}
 		}
 	}
+	for _, rec := range s.registry {
+		if rec.LastIP == ip {
+			makeName = rec.Make
+			firmware = rec.Firmware
+			for _, st := range s.sites {
+				if st.ID == rec.SiteID {
+					return st.User, st.Pass, makeName, firmware
+				}
+			}
+		}
+	}
 	return "", "", makeName, firmware
 }
 
@@ -1353,6 +1401,13 @@ func (s *FarmService) loadFromDisk() {
 			if loadedPoll.ScanIntervalMins >= 0 {
 				s.pollingSettings.ScanIntervalMins = loadedPoll.ScanIntervalMins
 			}
+		}
+	}
+
+	if rawVc, err := os.ReadFile(s.vendorCredsPath); err == nil {
+		var loadedVc scanner.VendorCredentials
+		if json.Unmarshal(rawVc, &loadedVc) == nil {
+			s.vendorCreds = loadedVc
 		}
 	}
 
@@ -1488,6 +1543,7 @@ func (s *FarmService) TestSiteConnection(site SiteConfig) (string, error) {
 	}
 
 	tempEngine := scanner.NewEngine(dial)
+	tempEngine.SetVendorCredentials(s.GetVendorCredentials())
 	found := tempEngine.ScanSubnets([]string{site.CIDR})
 	return fmt.Sprintf("Успешно: Найдено %d ASIC в %s", len(found), site.CIDR), nil
 }

@@ -23,6 +23,17 @@ interface PollingSettings {
   scan_interval_mins: number
 }
 
+interface CredPair {
+  user: string
+  pass: string
+}
+
+interface VendorCredentials {
+  bitmain: CredPair
+  whatsminer: CredPair
+  vnish: CredPair
+}
+
 interface DashboardState {
   total_count: number
   active_count: number
@@ -112,6 +123,14 @@ const pollingForm = ref<PollingSettings>({
 const pollingSavedMsg = ref(false)
 const scanPresets = [0, 2, 5, 15, 30]
 const pollPresets = [10, 30, 60, 120]
+
+const vendorCredsForm = ref<VendorCredentials>({
+  bitmain: { user: 'root', pass: 'root' },
+  whatsminer: { user: 'super', pass: 'super' },
+  vnish: { user: 'admin', pass: 'admin' }
+})
+const vendorCredsSavedMsg = ref(false)
+const showVendorPasswords = ref(false)
 
 const siteConfigs = ref<SiteConfig[]>([])
 const vpnProfiles = ref<VPNProfileConfig[]>([])
@@ -246,6 +265,18 @@ const loadInitial = async () => {
       }
     } catch (e) {
       console.warn('Не удалось загрузить интервалы опроса:', e)
+    }
+    try {
+      const vc = await Call.ByName('asic-monitor/internal/service.FarmService.GetVendorCredentials') as VendorCredentials
+      if (vc) {
+        vendorCredsForm.value = {
+          bitmain: { user: vc.bitmain?.user ?? 'root', pass: vc.bitmain?.pass ?? 'root' },
+          whatsminer: { user: vc.whatsminer?.user ?? 'super', pass: vc.whatsminer?.pass ?? 'super' },
+          vnish: { user: vc.vnish?.user ?? 'admin', pass: vc.vnish?.pass ?? 'admin' }
+        }
+      }
+    } catch (e) {
+      console.warn('Не удалось загрузить пароли ASIC:', e)
     }
     const sites = await FarmService.GetSites()
     siteConfigs.value = Array.isArray(sites) ? (sites as any) : []
@@ -388,6 +419,27 @@ const savePollingSettings = async () => {
   await Call.ByName('asic-monitor/internal/service.FarmService.SavePollingSettings', payload)
   pollingSavedMsg.value = true
   setTimeout(() => (pollingSavedMsg.value = false), 2500)
+}
+
+const saveVendorCredentials = async () => {
+  const payload: VendorCredentials = {
+    bitmain: {
+      user: vendorCredsForm.value.bitmain.user.trim(),
+      pass: vendorCredsForm.value.bitmain.pass
+    },
+    whatsminer: {
+      user: vendorCredsForm.value.whatsminer.user.trim(),
+      pass: vendorCredsForm.value.whatsminer.pass
+    },
+    vnish: {
+      user: vendorCredsForm.value.vnish.user.trim(),
+      pass: vendorCredsForm.value.vnish.pass
+    }
+  }
+  vendorCredsForm.value = JSON.parse(JSON.stringify(payload))
+  await Call.ByName('asic-monitor/internal/service.FarmService.SaveVendorCredentials', payload)
+  vendorCredsSavedMsg.value = true
+  setTimeout(() => (vendorCredsSavedMsg.value = false), 2500)
 }
 
 const openAddVPN = () => {
@@ -834,8 +886,9 @@ const vpnBadgeText = (sc: SiteConfig) => {
       </div>
     </main>
 
-    <!-- ВКЛАДКА 4: НАСТРОЙКИ (УСТАВКИ, ИНТЕРВАЛЫ, ПУШИ И ОБНОВЛЕНИЯ) -->
+    <!-- ВКЛАДКА 4: НАСТРОЙКИ -->
     <main v-else class="flex-1 max-w-3xl w-full mx-auto p-4 space-y-5">
+      <!-- Карточка 1: Уставки мониторинга -->
       <section
         class="p-4 rounded-2xl border space-y-4"
         :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
@@ -906,7 +959,138 @@ const vpnBadgeText = (sc: SiteConfig) => {
         </button>
       </section>
 
-      <!-- Карточка интервалов сканирования и опроса (экономия батареи) -->
+      <!-- Карточка 2: Логин и пароль по производителям ASIC -->
+      <section
+        class="p-4 rounded-2xl border space-y-4"
+        :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="font-extrabold text-base">Доступ к ASIC (Bitmain / Whatsminer / Vnish)</h2>
+            <p class="text-xs" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+              Используется, если в настройках площадки логин и пароль не заданы вручную
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span v-if="vendorCredsSavedMsg" class="text-[13px] font-bold text-emerald-600">Сохранено</span>
+            <button
+              type="button"
+              @click="showVendorPasswords = !showVendorPasswords"
+              class="px-2.5 py-1.5 rounded-xl border text-xs font-bold transition"
+              :class="theme === 'light'
+                ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+                : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300'"
+            >
+              {{ showVendorPasswords ? 'Скрыть' : 'Показать' }}
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <!-- Bitmain -->
+          <div
+            class="p-3 rounded-xl border space-y-2"
+            :class="theme === 'light' ? 'bg-amber-50/50 border-amber-200/80' : 'bg-[#121316] border-zinc-800'"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold text-amber-600">Bitmain (Antminer Stock)</span>
+              <span class="text-[11px]" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">по умолч. root / root</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <input
+                v-model="vendorCredsForm.bitmain.user"
+                type="text"
+                placeholder="Логин (root)"
+                class="w-full px-3 py-2 rounded-xl border text-sm font-mono font-bold"
+                :class="theme === 'light'
+                  ? 'bg-white border-slate-300 text-slate-900'
+                  : 'bg-[#1a1b1e] border-zinc-700 text-zinc-100'"
+              />
+              <input
+                v-model="vendorCredsForm.bitmain.pass"
+                :type="showVendorPasswords ? 'text' : 'password'"
+                placeholder="Пароль (root)"
+                class="w-full px-3 py-2 rounded-xl border text-sm font-mono font-bold"
+                :class="theme === 'light'
+                  ? 'bg-white border-slate-300 text-slate-900'
+                  : 'bg-[#1a1b1e] border-zinc-700 text-zinc-100'"
+              />
+            </div>
+          </div>
+
+          <!-- Whatsminer -->
+          <div
+            class="p-3 rounded-xl border space-y-2"
+            :class="theme === 'light' ? 'bg-sky-50/50 border-sky-200/80' : 'bg-[#121316] border-zinc-800'"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold text-sky-600">Whatsminer (MicroBT)</span>
+              <span class="text-[11px]" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">по умолч. super / super</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <input
+                v-model="vendorCredsForm.whatsminer.user"
+                type="text"
+                placeholder="Логин (super)"
+                class="w-full px-3 py-2 rounded-xl border text-sm font-mono font-bold"
+                :class="theme === 'light'
+                  ? 'bg-white border-slate-300 text-slate-900'
+                  : 'bg-[#1a1b1e] border-zinc-700 text-zinc-100'"
+              />
+              <input
+                v-model="vendorCredsForm.whatsminer.pass"
+                :type="showVendorPasswords ? 'text' : 'password'"
+                placeholder="Пароль (super)"
+                class="w-full px-3 py-2 rounded-xl border text-sm font-mono font-bold"
+                :class="theme === 'light'
+                  ? 'bg-white border-slate-300 text-slate-900'
+                  : 'bg-[#1a1b1e] border-zinc-700 text-zinc-100'"
+              />
+            </div>
+          </div>
+
+          <!-- Vnish -->
+          <div
+            class="p-3 rounded-xl border space-y-2"
+            :class="theme === 'light' ? 'bg-emerald-50/50 border-emerald-200/80' : 'bg-[#121316] border-zinc-800'"
+          >
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-extrabold text-emerald-600">Vnish (прошивка Antminer)</span>
+              <span class="text-[11px]" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">по умолч. admin / admin</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <input
+                v-model="vendorCredsForm.vnish.user"
+                type="text"
+                placeholder="Логин (admin)"
+                class="w-full px-3 py-2 rounded-xl border text-sm font-mono font-bold"
+                :class="theme === 'light'
+                  ? 'bg-white border-slate-300 text-slate-900'
+                  : 'bg-[#1a1b1e] border-zinc-700 text-zinc-100'"
+              />
+              <input
+                v-model="vendorCredsForm.vnish.pass"
+                :type="showVendorPasswords ? 'text' : 'password'"
+                placeholder="Пароль (admin)"
+                class="w-full px-3 py-2 rounded-xl border text-sm font-mono font-bold"
+                :class="theme === 'light'
+                  ? 'bg-white border-slate-300 text-slate-900'
+                  : 'bg-[#1a1b1e] border-zinc-700 text-zinc-100'"
+              />
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          @click="saveVendorCredentials"
+          class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold"
+        >
+          Сохранить пароли ASIC
+        </button>
+      </section>
+
+      <!-- Карточка 3: Интервалы сканирования и опроса (экономия батареи) -->
       <section
         class="p-4 rounded-2xl border space-y-4"
         :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
@@ -994,7 +1178,7 @@ const vpnBadgeText = (sc: SiteConfig) => {
         </button>
       </section>
 
-      <!-- Карточка настроек Push-уведомлений -->
+      <!-- Карточка 4: Настройки Push-уведомлений -->
       <section
         class="p-4 rounded-2xl border space-y-4"
         :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
@@ -1097,7 +1281,7 @@ const vpnBadgeText = (sc: SiteConfig) => {
         </div>
       </section>
 
-      <!-- Карточка обновлений с GitHub -->
+      <!-- Карточка 5: Обновление приложения -->
       <section
         class="p-4 rounded-2xl border space-y-3"
         :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
