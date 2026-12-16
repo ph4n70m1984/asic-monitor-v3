@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v3.0.1)'
+        description: 'Release tag (e.g. v3.0.2)'
         required: true
-        default: 'v3.0.1'
+        default: 'v3.0.2'
 
 permissions:
   contents: write
@@ -170,6 +170,21 @@ jobs:
           AWS_LC_SYS_EXTERNAL_BINDGEN: "0"
         run: cargo build --release --target aarch64-linux-android -p asic-rs-ffi
 
+      - name: Set Android versionCode and versionName
+        shell: bash
+        run: |
+          RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VER_NAME="${RAW_TAG#v}"
+          VER_CODE=$((100 + ${{ github.run_number }}))
+          echo "Setting Android versionName=$VER_NAME, versionCode=$VER_CODE"
+
+          for f in build/android/app/build.gradle build/android/app/build.gradle.kts; do
+            if [ -f "$f" ]; then
+              sed -i -E "s/(versionCode[[:space:]=]+)[0-9]+/\1$VER_CODE/" "$f"
+              sed -i -E "s/(versionName[[:space:]=]+)\"[^\"]+\"/\1\"$VER_NAME\"/" "$f"
+            fi
+          done
+
       - name: Build libwails.so and APK
         shell: bash
         run: |
@@ -217,17 +232,34 @@ jobs:
           cp "$APK_SRC" bin/asic-monitor-android-arm64.apk
 
       - name: Sign APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASS: ${{ secrets.ANDROID_KEY_PASS }}
         run: |
-          KEYSTORE="$HOME/.android/debug.keystore"
           mkdir -p "$HOME/.android"
-          if [ ! -f "$KEYSTORE" ]; then
-            keytool -genkey -v -keystore "$KEYSTORE" -storepass android \
-              -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-              -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            KEYSTORE="$HOME/.android/release.keystore"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE"
+            KS_PASS="$ANDROID_KEYSTORE_PASS"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+            KEY_PASS="$ANDROID_KEY_PASS"
+          else
+            KEYSTORE="$HOME/.android/debug.keystore"
+            if [ ! -f "$KEYSTORE" ]; then
+              keytool -genkey -v -keystore "$KEYSTORE" -storepass android \
+                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            KS_PASS="android"
+            KEY_ALIAS="androiddebugkey"
+            KEY_PASS="android"
           fi
+
           APKSIGNER=$(find "/usr/local/lib/android/sdk/build-tools" -name "apksigner" | sort -V | tail -n 1)
-          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass pass:android \
-            --key-pass pass:android --ks-key-alias androiddebugkey \
+          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass "pass:$KS_PASS" \
+            --key-pass "pass:$KEY_PASS" --ks-key-alias "$KEY_ALIAS" \
             --out bin/asic-monitor-android-arm64-signed.apk \
             bin/asic-monitor-android-arm64.apk
 
