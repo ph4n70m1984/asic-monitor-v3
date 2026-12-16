@@ -1,0 +1,272 @@
+package service
+
+import (
+	"sort"
+	"time"
+
+	"asic-monitor/internal/vpn"
+)
+
+func (s *FarmService) GetDashboardState() DashboardState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	th := s.thresholds
+	dash := DashboardState{
+		UpdatedAt:  time.Now().Format("15:04:05"),
+		Thresholds: th,
+		Logs:       make([]string, 0, len(s.logs)),
+		Sites:      make([]SiteGroupView, 0, len(s.sites)),
+	}
+	dash.Logs = append(dash.Logs, s.logs...)
+
+	for _, vp := range s.vpns {
+		if vp.Enabled && s.router.GetProfileStatus(vp.ID).Connected {
+			dash.ActiveVPNs++
+		}
+	}
+
+	for _, site := range s.sites {
+		if !site.Enabled {
+			continue
+		}
+
+		vpnConn, vpnLabel, vpnIP := s.router.ResolveSiteVPN(vpn.SiteRoute{
+			ID:           site.ID,
+			Name:         site.Name,
+			CIDR:         site.CIDR,
+			Enabled:      site.Enabled,
+			VPNMode:      site.VPNMode,
+			VPNProfileID: site.VPNProfileID,
+		})
+
+		group := SiteGroupView{
+			ID:           site.ID,
+			Name:         site.Name,
+			VPNLabel:     vpnLabel,
+			VPNIP:        vpnIP,
+			CIDR:         site.CIDR,
+			VPNConnected: vpnConn,
+			UseVPN:       site.VPNMode != "direct" && (vpnLabel != "" || site.VPNMode == "profile"),
+			Miners:       make([]MinerView, 0),
+		}
+
+		seenWorkers := make(map[string]bool)
+		seenIPs := make(map[string]bool)
+
+		for _, rec := range s.registry {
+			if rec.SiteID != site.ID {
+				continue
+			}
+			t, hasTel := s.telemetry[rec.LastIP]
+			isOnline := hasTel && t.Online
+
+			var minTempVal, tempVal, pwrVal float64
+			var fans []int
+			var boards []bool
+			var activeBoards, totalBoards int
+			var uptimeSec int64
+			var hashrate float64
+			var isMining bool
+			var apiVer, macStr, lastErrStr string
+
+			makeName := rec.Make
+			modelName := rec.Model
+			fwName := rec.Firmware
+
+			if isOnline {
+				if t.MinChipTemp != nil {
+					minTempVal = *t.MinChipTemp
+				}
+				if t.MaxChipTemp != nil {
+					tempVal = *t.MaxChipTemp
+				}
+				if minTempVal == 0 {
+					minTempVal = tempVal
+				}
+				if t.Wattage != nil {
+					pwrVal = *t.Wattage
+				}
+				fans = append(fans, t.FanRPMs...)
+				boards = append(boards, t.BoardStatuses...)
+				activeBoards = t.ActiveBoards
+				totalBoards = t.TotalBoards
+				uptimeSec = t.UptimeSec
+				hashrate = t.HashrateTH
+				isMining = t.IsMining
+				apiVer = t.APIVersion
+				macStr = t.MAC
+				if t.Make != "" {
+					makeName = t.Make
+				}
+				if t.Model != "" {
+					modelName = t.Model
+				}
+				if t.Firmware != "" {
+					fwName = t.Firmware
+				}
+			} else if hasTel {
+				lastErrStr = t.LastError
+			}
+
+			isAlarm := !isOnline || (isMining && hashrate < th.MinHashrateTH) || tempVal > th.AlarmTempC
+			isHot := isOnline && tempVal >= th.HotTempC
+
+			mv := MinerView{
+				IP:            rec.LastIP,
+				SiteID:        site.ID,
+				Worker:        rec.Worker,
+				Model:         modelName,
+				Make:          makeName,
+				Firmware:      fwName,
+				APIVersion:    apiVer,
+				MAC:           macStr,
+				HashrateTH:    hashrate,
+				MinChipTemp:   minTempVal,
+				MaxChipTemp:   tempVal,
+				PowerW:        pwrVal,
+				FanRPMs:       fans,
+				ActiveBoards:  activeBoards,
+				TotalBoards:   totalBoards,
+				BoardStatuses: boards,
+				UptimeSec:     uptimeSec,
+				LastSeenUnix:  rec.LastSeenUnix,
+				IsMining:      isMining,
+				IsAlarm:       isAlarm,
+				IsHot:         isHot,
+				Online:        isOnline,
+				LastError:     lastErrStr,
+			}
+
+			seenWorkers[rec.Worker] = true
+			if rec.LastIP != "" {
+				seenIPs[rec.LastIP] = true
+			}
+
+			group.TotalCount++
+			dash.TotalCount++
+
+			if !isOnline {
+				group.OfflineCount++
+				dash.OfflineCount++
+			} else if isMining && hashrate > 0.5 {
+				group.ActiveCount++
+				dash.ActiveCount++
+				group.TotalPH += hashrate / 1000.0
+				group.TotalKW += pwrVal / 1000.0
+				dash.TotalHashTH += hashrate
+				dash.TotalPowerKW += pwrVal / 1000.0
+			} else {
+				group.PausedCount++
+				dash.PausedCount++
+			}
+
+			if isAlarm {
+				group.AlarmCount++
+				dash.AlarmCount++
+			}
+			if isHot {
+				group.HotCount++
+				dash.HotCount++
+			}
+
+			group.Miners = append(group.Miners, mv)
+		}
+
+		for _, ip := range s.knownIPs[site.ID] {
+			if seenIPs[ip] {
+				continue
+			}
+			t, ok := s.telemetry[ip]
+			wName := t.WorkerShort
+			if wName == "" {
+				wName = ip
+			}
+			if seenWorkers[wName] {
+				continue
+			}
+
+			var minTempVal, tempVal, pwrVal float64
+			if t.MinChipTemp != nil {
+				minTempVal = *t.MinChipTemp
+			}
+			if t.MaxChipTemp != nil {
+				tempVal = *t.MaxChipTemp
+			}
+			if minTempVal == 0 {
+				minTempVal = tempVal
+			}
+			if t.Wattage != nil {
+				pwrVal = *t.Wattage
+			}
+
+			isOnline := ok && t.Online
+			isAlarm := !isOnline || (t.IsMining && t.HashrateTH < th.MinHashrateTH) || tempVal > th.AlarmTempC
+			isHot := isOnline && tempVal >= th.HotTempC
+
+			mv := MinerView{
+				IP:          ip,
+				SiteID:      site.ID,
+				Worker:      wName,
+				Model:       t.Model,
+				Make:        t.Make,
+				Firmware:    t.Firmware,
+				HashrateTH:  t.HashrateTH,
+				MinChipTemp: minTempVal,
+				MaxChipTemp: tempVal,
+				PowerW:      pwrVal,
+				IsMining:    t.IsMining,
+				IsAlarm:     isAlarm,
+				IsHot:       isHot,
+				Online:      isOnline,
+				LastError:   t.LastError,
+			}
+
+			group.TotalCount++
+			dash.TotalCount++
+			if !isOnline {
+				group.OfflineCount++
+				dash.OfflineCount++
+			} else if mv.IsMining && mv.HashrateTH > 0.5 {
+				group.ActiveCount++
+				dash.ActiveCount++
+				group.TotalPH += mv.HashrateTH / 1000.0
+				group.TotalKW += pwrVal / 1000.0
+				dash.TotalHashTH += mv.HashrateTH
+				dash.TotalPowerKW += pwrVal / 1000.0
+			} else {
+				group.PausedCount++
+				dash.PausedCount++
+			}
+			if isAlarm {
+				group.AlarmCount++
+				dash.AlarmCount++
+			}
+			if isHot {
+				group.HotCount++
+				dash.HotCount++
+			}
+			group.Miners = append(group.Miners, mv)
+		}
+
+		sort.Slice(group.Miners, func(i, j int) bool {
+			if group.Miners[i].Online != group.Miners[j].Online {
+				return !group.Miners[i].Online
+			}
+			if group.Miners[i].IsAlarm != group.Miners[j].IsAlarm {
+				return group.Miners[i].IsAlarm
+			}
+			if group.Miners[i].IsHot != group.Miners[j].IsHot {
+				return group.Miners[i].IsHot
+			}
+			return group.Miners[i].HashrateTH < group.Miners[j].HashrateTH
+		})
+
+		dash.Sites = append(dash.Sites, group)
+	}
+
+	if dash.TotalHashTH > 0 {
+		dash.Efficiency = (dash.TotalPowerKW * 1000.0) / dash.TotalHashTH
+	}
+	return dash
+}
