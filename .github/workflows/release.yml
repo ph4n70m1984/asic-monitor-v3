@@ -129,18 +129,22 @@ jobs:
           npm ci
           npm run build
 
+      - name: Install CMake and Ninja for Rust NDK build
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
+
       - name: Build libasic_rs_ffi.so (if source exists)
         if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
         working-directory: third_party/asic-rs
         env:
           ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/27.2.12479018
+          CMAKE_TOOLCHAIN_FILE: /usr/local/lib/android/sdk/ndk/27.2.12479018/build/cmake/android.toolchain.cmake
+          ANDROID_ABI: arm64-v8a
+          ANDROID_PLATFORM: android-35
           CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
           CC_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang
           CXX_aarch64_linux_android: /usr/local/lib/android/sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang++
           CFLAGS_aarch64_linux_android: "--target=aarch64-linux-android35"
-          AWS_LC_SYS_CMAKE_BUILDER: "ninja"
-          PYO3_CROSS_PYTHON_VERSION: "3.12"
-        run: cargo build --release --target aarch64-linux-android --lib --no-default-features
+        run: cargo build --release --target aarch64-linux-android -p <ffi_crate_name>
 
       - name: Build libwails.so and APK
         shell: bash
