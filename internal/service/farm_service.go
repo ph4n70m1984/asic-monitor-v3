@@ -60,6 +60,11 @@ type MonitorThresholds struct {
 	AlarmTempC    float64 `json:"alarm_temp_c"`
 }
 
+type PollingSettings struct {
+	PollIntervalSec  int `json:"poll_interval_sec"`
+	ScanIntervalMins int `json:"scan_interval_mins"`
+}
+
 type VPNProfileConfig struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -161,28 +166,31 @@ type ParsedVPNInfo struct {
 }
 
 type FarmService struct {
-	app              *application.App
-	notifier         *notifications.NotificationService
-	engine           *scanner.Engine
-	router           *vpn.NetRouter
-	push             *notify.PushManager
-	mu               sync.RWMutex
-	scanMu           sync.Mutex
-	vpns             []VPNProfileConfig
-	sites            []SiteConfig
-	thresholds       MonitorThresholds
-	pushSettings     notify.PushSettings
-	knownIPs         map[string][]string
-	registry         map[string]WorkerRecord
-	telemetry        map[string]scanner.MinerOutput
-	failStreak       map[string]int
-	logs             []string
-	sitesPath        string
-	vpnsPath         string
-	thresholdsPath   string
-	pushSettingsPath string
-	registryPath     string
-	cancel           context.CancelFunc
+	app                 *application.App
+	notifier            *notifications.NotificationService
+	engine              *scanner.Engine
+	router              *vpn.NetRouter
+	push                *notify.PushManager
+	mu                  sync.RWMutex
+	scanMu              sync.Mutex
+	vpns                []VPNProfileConfig
+	sites               []SiteConfig
+	thresholds          MonitorThresholds
+	pushSettings        notify.PushSettings
+	pollingSettings     PollingSettings
+	pollingUpdatedCh    chan struct{}
+	knownIPs            map[string][]string
+	registry            map[string]WorkerRecord
+	telemetry           map[string]scanner.MinerOutput
+	failStreak          map[string]int
+	logs                []string
+	sitesPath           string
+	vpnsPath            string
+	thresholdsPath      string
+	pushSettingsPath    string
+	pollingSettingsPath string
+	registryPath        string
+	cancel              context.CancelFunc
 }
 
 func NewFarmService(notifier *notifications.NotificationService) *FarmService {
@@ -205,16 +213,22 @@ func NewFarmService(notifier *notifications.NotificationService) *FarmService {
 			OfflineDelayMins: 5,
 			CooldownMins:     15,
 		},
-		knownIPs:         make(map[string][]string),
-		registry:         make(map[string]WorkerRecord),
-		telemetry:        make(map[string]scanner.MinerOutput),
-		failStreak:       make(map[string]int),
-		logs:             make([]string, 0),
-		sitesPath:        filepath.Join(appDir, "sites.json"),
-		vpnsPath:         filepath.Join(appDir, "vpns.json"),
-		thresholdsPath:   filepath.Join(appDir, "thresholds.json"),
-		pushSettingsPath: filepath.Join(appDir, "push_settings.json"),
-		registryPath:     filepath.Join(appDir, "workers_registry.json"),
+		pollingSettings: PollingSettings{
+			PollIntervalSec:  30,
+			ScanIntervalMins: 5,
+		},
+		pollingUpdatedCh:    make(chan struct{}, 1),
+		knownIPs:            make(map[string][]string),
+		registry:            make(map[string]WorkerRecord),
+		telemetry:           make(map[string]scanner.MinerOutput),
+		failStreak:          make(map[string]int),
+		logs:                make([]string, 0),
+		sitesPath:           filepath.Join(appDir, "sites.json"),
+		vpnsPath:            filepath.Join(appDir, "vpns.json"),
+		thresholdsPath:      filepath.Join(appDir, "thresholds.json"),
+		pushSettingsPath:    filepath.Join(appDir, "push_settings.json"),
+		pollingSettingsPath: filepath.Join(appDir, "polling_settings.json"),
+		registryPath:        filepath.Join(appDir, "workers_registry.json"),
 	}
 	svc.addLog("Каталог конфигурации: " + appDir)
 	svc.loadFromDisk()
@@ -295,6 +309,49 @@ func (s *FarmService) ServiceShutdown() error {
 	if s.cancel != nil {
 		s.cancel()
 	}
+	return nil
+}
+
+func (s *FarmService) GetPollingSettings() PollingSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.pollingSettings
+}
+
+func (s *FarmService) SavePollingSettings(cfg PollingSettings) error {
+	if cfg.PollIntervalSec < 5 {
+		cfg.PollIntervalSec = 5
+	}
+	if cfg.PollIntervalSec > 3600 {
+		cfg.PollIntervalSec = 3600
+	}
+	if cfg.ScanIntervalMins < 0 {
+		cfg.ScanIntervalMins = 0
+	}
+	if cfg.ScanIntervalMins > 1440 {
+		cfg.ScanIntervalMins = 1440
+	}
+
+	s.mu.Lock()
+	s.pollingSettings = cfg
+	writeErr := s.writeJSONFile(s.pollingSettingsPath, cfg)
+	s.mu.Unlock()
+
+	if writeErr != nil {
+		s.addLog(fmt.Sprintf("Ошибка записи интервалов опроса: %v", writeErr))
+		return writeErr
+	}
+
+	select {
+	case s.pollingUpdatedCh <- struct{}{}:
+	default:
+	}
+
+	scanLabel := "выключено"
+	if cfg.ScanIntervalMins > 0 {
+		scanLabel = fmt.Sprintf("каждые %d мин", cfg.ScanIntervalMins)
+	}
+	s.addLog(fmt.Sprintf("Интервалы обновлены: опрос ASIC каждые %d сек, скан подсети — %s", cfg.PollIntervalSec, scanLabel))
 	return nil
 }
 
@@ -432,6 +489,27 @@ func (s *FarmService) RemoveWorker(siteID, worker string) {
 	s.emitStateNow()
 }
 
+func (s *FarmService) currentLoopDurations() (pollDur, scanDur time.Duration, scanEnabled bool) {
+	s.mu.RLock()
+	cfg := s.pollingSettings
+	s.mu.RUnlock()
+
+	pollSec := cfg.PollIntervalSec
+	if pollSec < 5 {
+		pollSec = 5
+	}
+	pollDur = time.Duration(pollSec) * time.Second
+
+	if cfg.ScanIntervalMins > 0 {
+		scanDur = time.Duration(cfg.ScanIntervalMins) * time.Minute
+		scanEnabled = true
+	} else {
+		scanDur = 24 * time.Hour
+		scanEnabled = false
+	}
+	return pollDur, scanDur, scanEnabled
+}
+
 func (s *FarmService) backgroundLoop(ctx context.Context) {
 	select {
 	case <-ctx.Done():
@@ -460,8 +538,9 @@ func (s *FarmService) backgroundLoop(ctx context.Context) {
 		}
 	}
 
-	pollTicker := time.NewTicker(5 * time.Second)
-	scanTicker := time.NewTicker(60 * time.Second)
+	pollDur, scanDur, scanEnabled := s.currentLoopDurations()
+	pollTicker := time.NewTicker(pollDur)
+	scanTicker := time.NewTicker(scanDur)
 	defer pollTicker.Stop()
 	defer scanTicker.Stop()
 
@@ -469,9 +548,15 @@ func (s *FarmService) backgroundLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.pollingUpdatedCh:
+			pollDur, scanDur, scanEnabled = s.currentLoopDurations()
+			pollTicker.Reset(pollDur)
+			scanTicker.Reset(scanDur)
 		case <-scanTicker.C:
-			s.healVPNIfStale()
-			s.discoverAllSites()
+			if scanEnabled {
+				s.healVPNIfStale()
+				s.discoverAllSites()
+			}
 		case <-pollTicker.C:
 			s.healVPNIfStale()
 			s.pollAllKnown()
@@ -1255,6 +1340,18 @@ func (s *FarmService) loadFromDisk() {
 			}
 			if loadedPs.CooldownMins > 0 {
 				s.pushSettings.CooldownMins = loadedPs.CooldownMins
+			}
+		}
+	}
+
+	if rawPoll, err := os.ReadFile(s.pollingSettingsPath); err == nil {
+		var loadedPoll PollingSettings
+		if json.Unmarshal(rawPoll, &loadedPoll) == nil {
+			if loadedPoll.PollIntervalSec >= 5 {
+				s.pollingSettings.PollIntervalSec = loadedPoll.PollIntervalSec
+			}
+			if loadedPoll.ScanIntervalMins >= 0 {
+				s.pollingSettings.ScanIntervalMins = loadedPoll.ScanIntervalMins
 			}
 		}
 	}

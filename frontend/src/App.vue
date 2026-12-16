@@ -18,6 +18,11 @@ interface PushSettings {
   cooldownMins: number
 }
 
+interface PollingSettings {
+  poll_interval_sec: number
+  scan_interval_mins: number
+}
+
 interface DashboardState {
   total_count: number
   active_count: number
@@ -99,6 +104,14 @@ const pushForm = ref<PushSettings>({
 })
 const pushSavedMsg = ref(false)
 const offlinePresets = [1, 3, 5, 10, 15]
+
+const pollingForm = ref<PollingSettings>({
+  poll_interval_sec: 30,
+  scan_interval_mins: 5
+})
+const pollingSavedMsg = ref(false)
+const scanPresets = [0, 2, 5, 15, 30]
+const pollPresets = [10, 30, 60, 120]
 
 const siteConfigs = ref<SiteConfig[]>([])
 const vpnProfiles = ref<VPNProfileConfig[]>([])
@@ -222,6 +235,17 @@ const loadInitial = async () => {
       }
     } catch (e) {
       console.warn('Не удалось загрузить настройки пушей:', e)
+    }
+    try {
+      const pollCfg = await Call.ByName('asic-monitor/internal/service.FarmService.GetPollingSettings') as PollingSettings
+      if (pollCfg) {
+        pollingForm.value = {
+          poll_interval_sec: pollCfg.poll_interval_sec || 30,
+          scan_interval_mins: pollCfg.scan_interval_mins ?? 5
+        }
+      }
+    } catch (e) {
+      console.warn('Не удалось загрузить интервалы опроса:', e)
     }
     const sites = await FarmService.GetSites()
     siteConfigs.value = Array.isArray(sites) ? (sites as any) : []
@@ -353,6 +377,17 @@ const savePushSettings = async () => {
   await Call.ByName('asic-monitor/internal/service.FarmService.SavePushSettings', payload)
   pushSavedMsg.value = true
   setTimeout(() => (pushSavedMsg.value = false), 2500)
+}
+
+const savePollingSettings = async () => {
+  const payload: PollingSettings = {
+    poll_interval_sec: Math.min(3600, Math.max(5, Number(pollingForm.value.poll_interval_sec) || 30)),
+    scan_interval_mins: Math.min(1440, Math.max(0, Number(pollingForm.value.scan_interval_mins) ?? 5))
+  }
+  pollingForm.value = { ...payload }
+  await Call.ByName('asic-monitor/internal/service.FarmService.SavePollingSettings', payload)
+  pollingSavedMsg.value = true
+  setTimeout(() => (pollingSavedMsg.value = false), 2500)
 }
 
 const openAddVPN = () => {
@@ -799,7 +834,7 @@ const vpnBadgeText = (sc: SiteConfig) => {
       </div>
     </main>
 
-    <!-- ВКЛАДКА 4: НАСТРОЙКИ (УСТАВКИ, ПУШИ И ОБНОВЛЕНИЯ) -->
+    <!-- ВКЛАДКА 4: НАСТРОЙКИ (УСТАВКИ, ИНТЕРВАЛЫ, ПУШИ И ОБНОВЛЕНИЯ) -->
     <main v-else class="flex-1 max-w-3xl w-full mx-auto p-4 space-y-5">
       <section
         class="p-4 rounded-2xl border space-y-4"
@@ -871,6 +906,94 @@ const vpnBadgeText = (sc: SiteConfig) => {
         </button>
       </section>
 
+      <!-- Карточка интервалов сканирования и опроса (экономия батареи) -->
+      <section
+        class="p-4 rounded-2xl border space-y-4"
+        :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h2 class="font-extrabold text-base">Интервалы сканирования и опроса</h2>
+            <p class="text-xs" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+              Редкий скан подсети снижает нагрузку на CPU, VPN и расход батареи
+            </p>
+          </div>
+          <span v-if="pollingSavedMsg" class="text-[13px] font-bold text-emerald-600">Сохранено</span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-bold mb-1" :class="theme === 'light' ? 'text-slate-700' : 'text-zinc-400'">
+              Сканирование подсети (минут)
+            </label>
+            <input
+              v-model.number="pollingForm.scan_interval_mins"
+              type="number"
+              min="0"
+              max="1440"
+              step="1"
+              class="w-full px-3 py-2.5 rounded-xl border text-base font-mono font-bold"
+              :class="theme === 'light'
+                ? 'bg-white border-slate-300 text-slate-900'
+                : 'bg-[#121316] border-zinc-700 text-zinc-100'"
+            />
+            <div class="flex flex-wrap gap-1.5 mt-2">
+              <button
+                v-for="m in scanPresets"
+                :key="m"
+                type="button"
+                @click="pollingForm.scan_interval_mins = m"
+                class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition"
+                :class="pollingForm.scan_interval_mins === m
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : (theme === 'light' ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300')"
+              >
+                {{ m === 0 ? 'Вручную' : `${m} мин` }}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-bold mb-1" :class="theme === 'light' ? 'text-slate-700' : 'text-zinc-400'">
+              Опрос известных ASIC (секунд)
+            </label>
+            <input
+              v-model.number="pollingForm.poll_interval_sec"
+              type="number"
+              min="5"
+              max="3600"
+              step="5"
+              class="w-full px-3 py-2.5 rounded-xl border text-base font-mono font-bold"
+              :class="theme === 'light'
+                ? 'bg-white border-slate-300 text-slate-900'
+                : 'bg-[#121316] border-zinc-700 text-zinc-100'"
+            />
+            <div class="flex flex-wrap gap-1.5 mt-2">
+              <button
+                v-for="sec in pollPresets"
+                :key="sec"
+                type="button"
+                @click="pollingForm.poll_interval_sec = sec"
+                class="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition"
+                :class="pollingForm.poll_interval_sec === sec
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : (theme === 'light' ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700' : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300')"
+              >
+                {{ sec }} сек
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          @click="savePollingSettings"
+          class="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold"
+        >
+          Сохранить интервалы
+        </button>
+      </section>
+
       <!-- Карточка настроек Push-уведомлений -->
       <section
         class="p-4 rounded-2xl border space-y-4"
@@ -880,7 +1003,7 @@ const vpnBadgeText = (sc: SiteConfig) => {
           <div>
             <h2 class="font-extrabold text-base">Push-уведомления</h2>
             <p class="text-xs" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
-              Задержка перед отправкой пуша при потере связи с ASIC
+              Задержка перед отправкой пуша при потере связи или сбое ASIC
             </p>
           </div>
           <span v-if="pushSavedMsg" class="text-[13px] font-bold text-emerald-600">Сохранено</span>
@@ -901,7 +1024,7 @@ const vpnBadgeText = (sc: SiteConfig) => {
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3" :class="{ 'opacity-50 pointer-events-none': !pushForm.enabled }">
           <div>
             <label class="block text-xs font-bold mb-1" :class="theme === 'light' ? 'text-slate-700' : 'text-zinc-400'">
-              Оффлайн до пуша (минут)
+              Задержка до пуша (минут)
             </label>
             <input
               v-model.number="pushForm.offlineDelayMins"
