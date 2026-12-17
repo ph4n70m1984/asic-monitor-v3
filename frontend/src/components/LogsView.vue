@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
+import { formatLogLine } from '../utils/time'
 
 const props = defineProps<{
   theme: 'dark' | 'light'
@@ -9,9 +10,10 @@ const props = defineProps<{
 const query = ref('')
 
 const filteredLogs = computed(() => {
+  const list = (props.logs || []).map(formatLogLine)
   const q = query.value.trim().toLowerCase()
-  if (!q) return props.logs || []
-  return (props.logs || []).filter(line => line.toLowerCase().includes(q))
+  if (!q) return list
+  return list.filter(line => line.toLowerCase().includes(q))
 })
 </script>
 
