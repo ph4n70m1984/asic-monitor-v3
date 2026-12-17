@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { Call } from '@wailsio/runtime'
 import type {
   MonitorThresholds,
   PushSettings,
@@ -30,6 +31,7 @@ const emit = defineEmits<{
   (e: 'test-push'): void
   (e: 'check-updates'): void
   (e: 'install-update'): void
+  (e: 'config-imported'): void
 }>()
 
 const thresholdsForm = ref<MonitorThresholds>({ ...props.thresholds })
@@ -51,6 +53,14 @@ const pollPresets = [10, 30, 60, 120]
 const pushForm = ref<PushSettings>({ ...props.push })
 const pushSavedMsg = ref(false)
 const offlinePresets = [1, 3, 5, 10, 15]
+
+// Состояние резервной копии / импорта настроек
+const backupOpen = ref(false)
+const backupJsonText = ref('')
+const backupStatusMsg = ref('')
+const backupErrorMsg = ref('')
+const backupBusy = ref(false)
+const fileInputRef = ref<HTMLInputElement | null>(null)
 
 watch(() => props.thresholds, (v) => { thresholdsForm.value = { ...v } }, { deep: true })
 watch(() => props.vendorCreds, (v) => {
@@ -101,6 +111,93 @@ const onSavePush = () => {
   emit('save-push', payload)
   pushSavedMsg.value = true
   setTimeout(() => (pushSavedMsg.value = false), 2500)
+}
+
+const handleExportJSON = async () => {
+  if (backupBusy.value) return
+  backupBusy.value = true
+  backupErrorMsg.value = ''
+  backupStatusMsg.value = ''
+  try {
+    const raw = await Call.ByName('asic-monitor/internal/service.FarmService.ExportConfigJSON') as string
+    backupJsonText.value = raw || ''
+    backupOpen.value = true
+
+    if ((window as any).wails?.setClipboardText) {
+      ;(window as any).wails.setClipboardText(backupJsonText.value)
+      backupStatusMsg.value = 'Конфиг сформирован и скопирован в буфер обмена'
+    } else if (navigator.clipboard && backupJsonText.value) {
+      await navigator.clipboard.writeText(backupJsonText.value)
+      backupStatusMsg.value = 'Конфиг сформирован и скопирован в буфер обмена'
+    } else {
+      backupStatusMsg.value = 'Конфиг сформирован — вы можете скопировать его ниже'
+    }
+  } catch (err: any) {
+    backupErrorMsg.value = err?.message || String(err) || 'Ошибка экспорта настроек'
+  } finally {
+    backupBusy.value = false
+  }
+}
+
+const handleDownloadFile = () => {
+  if (!backupJsonText.value) return
+  try {
+    const blob = new Blob([backupJsonText.value], { type: 'application/json;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const stamp = new Date().toISOString().slice(0, 10)
+    a.href = url
+    a.download = `asic-monitor-backup-${stamp}.json`
+    a.click()
+    URL.revokeObjectURL(url)
+    backupStatusMsg.value = 'Файл бэкапа скачан'
+  } catch (err: any) {
+    backupErrorMsg.value = err?.message || 'Не удалось скачать файл'
+  }
+}
+
+const triggerFilePick = () => {
+  backupErrorMsg.value = ''
+  backupStatusMsg.value = ''
+  backupOpen.value = true
+  fileInputRef.value?.click()
+}
+
+const handleFileSelected = async (ev: Event) => {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  try {
+    backupJsonText.value = await file.text()
+    backupStatusMsg.value = `Загружен файл ${file.name} — проверьте и нажмите «Применить бэкап»`
+  } catch {
+    backupErrorMsg.value = 'Не удалось прочитать выбранный файл'
+  } finally {
+    input.value = ''
+  }
+}
+
+const handleImportJSON = async () => {
+  if (backupBusy.value) return
+  const trimmed = backupJsonText.value.trim()
+  if (!trimmed) {
+    backupErrorMsg.value = 'Вставьте JSON или выберите файл бэкапа'
+    return
+  }
+  if (!confirm('Перезаписать текущие площадки, VPN-профили, пароли и настройки из бэкапа?')) return
+
+  backupBusy.value = true
+  backupErrorMsg.value = ''
+  backupStatusMsg.value = ''
+  try {
+    await Call.ByName('asic-monitor/internal/service.FarmService.ImportConfigJSON', trimmed)
+    backupStatusMsg.value = 'Настройки успешно восстановлены из бэкапа'
+    emit('config-imported')
+  } catch (err: any) {
+    backupErrorMsg.value = err?.message || String(err) || 'Ошибка импорта настроек'
+  } finally {
+    backupBusy.value = false
+  }
 }
 </script>
 
@@ -490,7 +587,105 @@ const onSavePush = () => {
       </div>
     </section>
 
-    <!-- Карточка 5: Обновление приложения -->
+    <!-- Карточка 5: Резервная копия настроек (Экспорт / Импорт JSON) -->
+    <section
+      class="p-4 rounded-2xl border space-y-3"
+      :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
+    >
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="font-extrabold text-base">Резервная копия настроек</h2>
+          <p class="text-xs" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+            Экспорт и импорт площадок, VPN, паролей вендоров и уставок в JSON
+          </p>
+        </div>
+        <button
+          type="button"
+          @click="backupOpen = !backupOpen"
+          class="px-2.5 py-1.5 rounded-xl border text-xs font-bold transition"
+          :class="theme === 'light'
+            ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-700'
+            : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300'"
+        >
+          {{ backupOpen ? 'Скрыть JSON' : 'Показать JSON' }}
+        </button>
+      </div>
+
+      <input
+        ref="fileInputRef"
+        type="file"
+        accept=".json,application/json"
+        class="hidden"
+        @change="handleFileSelected"
+      />
+
+      <div class="grid grid-cols-2 gap-2.5">
+        <button
+          type="button"
+          :disabled="backupBusy"
+          @click="handleExportJSON"
+          class="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold transition"
+        >
+          Экспорт (копировать)
+        </button>
+
+        <button
+          type="button"
+          :disabled="backupBusy"
+          @click="triggerFilePick"
+          class="py-2.5 px-3 rounded-xl border text-xs font-extrabold transition"
+          :class="theme === 'light'
+            ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+            : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200'"
+        >
+          Импорт из файла
+        </button>
+      </div>
+
+      <div v-if="backupStatusMsg" class="text-xs font-bold text-emerald-600">
+        {{ backupStatusMsg }}
+      </div>
+      <div v-if="backupErrorMsg" class="text-xs font-bold text-red-500">
+        {{ backupErrorMsg }}
+      </div>
+
+      <div v-if="backupOpen" class="space-y-2 pt-1">
+        <textarea
+          v-model="backupJsonText"
+          rows="7"
+          placeholder='Вставьте JSON-бэкап или нажмите «Экспорт (копировать)»...'
+          class="w-full p-3 rounded-xl border text-xs font-mono"
+          :class="theme === 'light'
+            ? 'bg-slate-50 border-slate-300 text-slate-900'
+            : 'bg-[#121316] border-zinc-700 text-zinc-100'"
+        />
+
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            :disabled="backupBusy || !backupJsonText.trim()"
+            @click="handleImportJSON"
+            class="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-extrabold transition"
+          >
+            Применить бэкап
+          </button>
+
+          <button
+            v-if="backupJsonText.trim()"
+            type="button"
+            @click="handleDownloadFile"
+            class="px-3.5 py-2.5 rounded-xl border text-xs font-extrabold transition"
+            :class="theme === 'light'
+              ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+              : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200'"
+          >
+            Скачать .json
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Карточка 6: Обновление приложения -->
     <section
       class="p-4 rounded-2xl border space-y-3"
       :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"

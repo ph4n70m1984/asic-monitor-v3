@@ -721,7 +721,7 @@ const deleteSite = async (id: string) => {
       :logs="state.logs"
     />
 
-    <!-- ВКЛАДКА 4: НАСТРОЙКИ -->
+<!-- ВКЛАДКА 4: НАСТРОЙКИ -->
     <SettingsView
       v-else
       :theme="theme"
@@ -742,6 +742,7 @@ const deleteSite = async (id: string) => {
       @test-push="handleTestPush"
       @check-updates="checkUpdates(false)"
       @install-update="installUpdateNow"
+      @config-imported="loadInitial()"
     />
 
     <!-- Плавающая панель массовых действий при выделении чекбоксами -->
