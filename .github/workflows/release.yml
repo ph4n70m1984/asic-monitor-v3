@@ -324,17 +324,33 @@ jobs:
         with:
           targets: aarch64-unknown-linux-musl
 
-      - name: Install build deps & aarch64-linux-musl-cross
+      - name: Install build deps & UPX
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build upx-ucl curl
-          curl -fL --retry 3 --retry-delay 5 \
-            https://github.com/cross-tools/musl-cross/releases/download/20250929/aarch64-linux-musl-cross.tar.xz \
-            | sudo tar -xJ -C /opt \
-          || curl -fL --retry 3 --retry-delay 5 \
-            https://more.musl.cc/11.2.1/x86_64-linux-musl/aarch64-linux-musl-cross.tgz \
-            | sudo tar -xz -C /opt
-          echo "/opt/aarch64-linux-musl-cross/bin" >> $GITHUB_PATH
+          sudo apt-get install -y cmake ninja-build upx-ucl
+
+      - name: Setup Zig (for aarch64-linux-musl cross-compile)
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.13.0
+
+      - name: Create zig cc/c++ wrappers for musl
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          cat << 'EOF' > "$HOME/.local/bin/aarch64-linux-musl-gcc"
+          #!/bin/sh
+          exec zig cc -target aarch64-linux-musl "$@"
+          EOF
+          cat << 'EOF' > "$HOME/.local/bin/aarch64-linux-musl-g++"
+          #!/bin/sh
+          exec zig c++ -target aarch64-linux-musl "$@"
+          EOF
+          cat << 'EOF' > "$HOME/.local/bin/aarch64-linux-musl-ar"
+          #!/bin/sh
+          exec zig ar "$@"
+          EOF
+          chmod +x "$HOME/.local/bin/aarch64-linux-musl-"*
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
 
       - name: Build Rust FFI for OpenWrt ARMv8 (musl)
         if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
