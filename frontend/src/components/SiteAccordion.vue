@@ -35,6 +35,7 @@ export interface SiteGroupView {
   cidr: string
   vpn_connected: boolean
   use_vpn: boolean
+  updated_unix?: number
   total_count: number
   active_count: number
   alarm_count: number
@@ -83,6 +84,12 @@ const expanded = ref(props.defaultExpanded ?? true)
 const showAllInCompact = ref(false)
 
 const isAgentSite = computed(() => props.site.vpn_label === 'Агент' || (!props.site.use_vpn && !props.site.cidr))
+
+const formatLocalTime = (unixSec?: number): string => {
+  if (!unixSec || unixSec <= 0) return ''
+  const d = new Date(unixSec * 1000)
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
 
 const filteredMiners = computed(() => {
   let list = props.site.miners || []
@@ -219,6 +226,7 @@ const getHardwareBadges = (m: MinerView): {
           <h3 class="font-extrabold text-[16px] truncate" :class="theme === 'light' ? 'text-slate-900' : 'text-zinc-100'">
             {{ site.name }}
             <span v-if="isAgentSite" class="font-bold text-sky-600 dark:text-sky-400"> — Агент</span>
+            <span v-else-if="site.use_vpn && site.vpn_label" class="font-bold text-indigo-600 dark:text-indigo-400"> — {{ site.vpn_label }}</span>
             <span v-else-if="site.vpn_label" class="font-bold opacity-80"> — {{ site.vpn_label }}</span>
           </h3>
         </div>
@@ -243,10 +251,10 @@ const getHardwareBadges = (m: MinerView): {
             v-else-if="site.use_vpn"
             class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border"
             :class="site.vpn_connected
-              ? (theme === 'light' ? 'bg-slate-100 text-slate-700 border-slate-300' : 'bg-zinc-800 text-zinc-200 border-zinc-700')
+              ? (theme === 'light' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30')
               : (theme === 'light' ? 'bg-red-50 text-red-700 border-red-300' : 'bg-red-500/15 text-red-300 border-red-500/30')"
           >
-            <svg class="w-3 h-3 text-slate-500" viewBox="0 0 24 24" fill="currentColor">
+            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
               <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm3 8H9V7a3 3 0 1 1 6 0v3z"/>
             </svg>
             <span>{{ site.vpn_ip || site.vpn_label || 'VPN' }}</span>
@@ -271,11 +279,13 @@ const getHardwareBadges = (m: MinerView): {
         </div>
       </div>
 
-      <!-- Подзаголовок карточки: количество ASIC • PH/s • CIDR или Агент (Relay API) + бейджи оффлайн/горячих -->
+      <!-- Подзаголовок карточки: количество ASIC • PH/s • CIDR или Агент (API) • локальное время -->
       <div class="mt-1.5 flex items-center justify-between gap-2 pl-4">
         <div class="text-[13px] font-medium truncate" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
           {{ site.total_count }} ASIC • {{ site.total_ph.toFixed(2) }} PH/s •
-          <template v-if="isAgentSite">Агент (Relay API)</template>
+          <template v-if="isAgentSite">
+            Агент (API)<span v-if="site.updated_unix" class="font-mono"> • {{ formatLocalTime(site.updated_unix) }}</span>
+          </template>
           <template v-else>{{ site.cidr }}</template>
         </div>
 

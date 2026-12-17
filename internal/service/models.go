@@ -82,6 +82,7 @@ type SiteGroupView struct {
 	CIDR         string      `json:"cidr"`
 	VPNConnected bool        `json:"vpn_connected"`
 	UseVPN       bool        `json:"use_vpn"`
+	UpdatedUnix  int64       `json:"updated_unix"`
 	TotalCount   int         `json:"total_count"`
 	ActiveCount  int         `json:"active_count"`
 	AlarmCount   int         `json:"alarm_count"`
@@ -105,6 +106,7 @@ type DashboardState struct {
 	TotalPowerKW float64           `json:"total_power_kw"`
 	Efficiency   float64           `json:"efficiency_j_th"`
 	UpdatedAt    string            `json:"updated_at"`
+	UpdatedUnix  int64             `json:"updated_unix"`
 	Thresholds   MonitorThresholds `json:"thresholds"`
 	Logs         []string          `json:"logs"`
 	Sites        []SiteGroupView   `json:"sites"`

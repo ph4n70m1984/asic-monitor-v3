@@ -11,12 +11,14 @@ func (s *FarmService) GetDashboardState() DashboardState {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	now := time.Now().Local()
 	th := s.thresholds
 	dash := DashboardState{
-		UpdatedAt:  time.Now().Format("15:04:05"),
-		Thresholds: th,
-		Logs:       make([]string, 0, len(s.logs)),
-		Sites:      make([]SiteGroupView, 0, len(s.sites)),
+		UpdatedAt:   now.Format("15:04:05"),
+		UpdatedUnix: now.Unix(),
+		Thresholds:  th,
+		Logs:        make([]string, 0, len(s.logs)),
+		Sites:       make([]SiteGroupView, 0, len(s.sites)),
 	}
 	dash.Logs = append(dash.Logs, s.logs...)
 
@@ -66,10 +68,14 @@ func (s *FarmService) GetDashboardState() DashboardState {
 		}
 
 		seenIPs := make(map[string]bool)
+		var lastUpdated int64
 
 		for _, rec := range s.registry {
 			if rec.SiteID != site.ID {
 				continue
+			}
+			if rec.LastSeenUnix > lastUpdated {
+				lastUpdated = rec.LastSeenUnix
 			}
 			t, hasTel := s.telemetry[rec.LastIP]
 			isOnline := hasTel && t.Online
@@ -261,6 +267,8 @@ func (s *FarmService) GetDashboardState() DashboardState {
 			}
 			group.Miners = append(group.Miners, mv)
 		}
+
+		group.UpdatedUnix = lastUpdated
 
 		sort.Slice(group.Miners, func(i, j int) bool {
 			if group.Miners[i].Online != group.Miners[j].Online {
