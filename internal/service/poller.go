@@ -97,7 +97,14 @@ func (s *FarmService) backgroundLoop(ctx context.Context) {
 }
 
 func (s *FarmService) scanSingleSiteLocked(site SiteConfig) {
-	if !site.Enabled || site.CIDR == "" {
+	if !site.Enabled {
+		return
+	}
+	if site.VPNMode == "server" {
+		s.pollSiteFromRelay(site)
+		return
+	}
+	if site.CIDR == "" {
 		return
 	}
 	ips := s.engine.ScanSubnetsWithProgress([]string{site.CIDR}, func(done, total, found int) {
@@ -328,6 +335,12 @@ func (s *FarmService) RescanSite(siteID string) {
 		if target == nil {
 			return
 		}
+		if target.VPNMode == "server" {
+			s.addLog(fmt.Sprintf("Запрос снапшота «%s» с relay-сервера (%s)...", target.Name, target.ServerURL))
+			s.pollSiteFromRelay(*target)
+			s.emitStateNow()
+			return
+		}
 		s.healVPNIfStale()
 		s.addLog(fmt.Sprintf("Сканирование подсети площадки «%s» (%s)...", target.Name, target.CIDR))
 		s.scanSingleSiteLocked(*target)
@@ -374,6 +387,10 @@ func (s *FarmService) pollAllKnown() {
 
 	for _, site := range sitesCopy {
 		if !site.Enabled {
+			continue
+		}
+		if site.VPNMode == "server" {
+			s.pollSiteFromRelay(site)
 			continue
 		}
 		ips := ipsMap[site.ID]

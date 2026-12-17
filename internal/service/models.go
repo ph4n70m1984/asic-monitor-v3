@@ -26,8 +26,11 @@ type SiteConfig struct {
 	User         string `json:"user"`
 	Pass         string `json:"pass"`
 	Enabled      bool   `json:"enabled"`
-	VPNMode      string `json:"vpn_mode"`
+	VPNMode      string `json:"vpn_mode"` // direct | auto | profile | server
 	VPNProfileID string `json:"vpn_profile_id"`
+	ServerURL    string `json:"server_url,omitempty"`
+	SiteTag      string `json:"site_tag,omitempty"`
+	APIKey       string `json:"api_key,omitempty"`
 	UseVPN       bool   `json:"use_vpn,omitempty"`
 	VPNLabel     string `json:"vpn_label,omitempty"`
 	WgConfigRaw  string `json:"wg_config_raw,omitempty"`

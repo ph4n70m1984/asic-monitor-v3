@@ -19,6 +19,7 @@ const emit = defineEmits<{
 }>()
 
 const vpnBadgeText = (sc: SiteConfig) => {
+  if (sc.vpn_mode === 'server') return `Сервер API (${sc.site_tag || '—'})`
   if (sc.vpn_mode === 'direct') return 'Локальная сеть'
   if (sc.vpn_mode === 'profile') {
     const found = props.vpnProfiles.find(v => v.id === sc.vpn_profile_id)
@@ -103,7 +104,7 @@ const vpnBadgeText = (sc: SiteConfig) => {
           <div>
             <div class="font-bold text-[15px]">{{ sc.name }}</div>
             <div class="text-xs font-mono mt-0.5" :class="theme === 'light' ? 'text-slate-600' : 'text-zinc-400'">
-              {{ sc.cidr }} • {{ vpnBadgeText(sc) }}
+              {{ sc.vpn_mode === 'server' ? (sc.server_url || 'Relay API') : sc.cidr }} • {{ vpnBadgeText(sc) }}
             </div>
           </div>
 
@@ -112,7 +113,7 @@ const vpnBadgeText = (sc: SiteConfig) => {
               @click="emit('rescan-site', sc.id)"
               class="px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-bold text-emerald-600"
             >
-              Скан
+              {{ sc.vpn_mode === 'server' ? 'Обновить' : 'Скан' }}
             </button>
             <button
               @click="emit('edit-site', sc)"

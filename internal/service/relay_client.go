@@ -1,0 +1,190 @@
+package service
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"asic-monitor/internal/scanner"
+)
+
+type relaySiteSnapshotResponse struct {
+	OK          bool                  `json:"ok"`
+	SiteTag     string                `json:"site_tag"`
+	UpdatedUnix int64                 `json:"updated_unix"`
+	Miners      []scanner.MinerOutput `json:"miners"`
+}
+
+type relayCommandRequest struct {
+	IP     string `json:"ip"`
+	Action string `json:"action"` // pause | resume | restart
+}
+
+func (s *FarmService) pollSiteFromRelay(site SiteConfig) {
+	serverURL := strings.TrimRight(strings.TrimSpace(site.ServerURL), "/")
+	siteTag := strings.TrimSpace(site.SiteTag)
+	apiKey := strings.TrimSpace(site.APIKey)
+
+	if serverURL == "" || siteTag == "" || apiKey == "" {
+		s.addLog(fmt.Sprintf("[%s] Relay API: не заполнены server_url, site_tag или api_key", site.Name))
+		return
+	}
+
+	url := fmt.Sprintf("%s/api/v1/client/sites/%s", serverURL, siteTag)
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		s.addLog(fmt.Sprintf("[%s] Relay API: ошибка запроса: %v", site.Name, err))
+		return
+	}
+	req.Header.Set("X-API-Key", apiKey)
+
+	client := &http.Client{Timeout: 12 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		s.addLog(fmt.Sprintf("[%s] Relay API недоступен (%s): %v", site.Name, serverURL, err))
+		return
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		s.addLog(fmt.Sprintf("[%s] Relay API: ошибка чтения ответа: %v", site.Name, err))
+		return
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		s.addLog(fmt.Sprintf("[%s] Relay API HTTP %d: %s", site.Name, resp.StatusCode, strings.TrimSpace(string(body))))
+		return
+	}
+
+	var snap relaySiteSnapshotResponse
+	if err := json.Unmarshal(body, &snap); err != nil {
+		s.addLog(fmt.Sprintf("[%s] Relay API: ошибка разбора JSON: %v", site.Name, err))
+		return
+	}
+
+	nowUnix := time.Now().Unix()
+	if snap.UpdatedUnix > 0 {
+		nowUnix = snap.UpdatedUnix
+	}
+
+	registryDirty := false
+	ips := make([]string, 0, len(snap.Miners))
+	ipSet := make(map[string]bool, len(snap.Miners))
+
+	s.mu.Lock()
+	for _, item := range snap.Miners {
+		if item.IP == "" {
+			continue
+		}
+		item.SiteID = site.ID
+
+		if !ipSet[item.IP] {
+			ipSet[item.IP] = true
+			ips = append(ips, item.IP)
+		}
+
+		s.telemetry[item.IP] = item
+
+		if item.Online {
+			s.failStreak[item.IP] = 0
+			delete(s.lastLoggedPollErr, item.IP)
+
+			wName := item.WorkerShort
+			if wName == "" {
+				wName = item.IP
+			}
+			macNorm := normalizeMAC(item.MAC)
+			k := deviceRegistryKey(site.ID, macNorm, item.IP)
+
+			for oldKey, oldRec := range s.registry {
+				if oldKey == k || oldRec.SiteID != site.ID {
+					continue
+				}
+				sameIP := oldRec.LastIP == item.IP
+				sameMAC := macNorm != "" && normalizeMAC(oldRec.MAC) == macNorm
+				if sameIP || sameMAC {
+					delete(s.registry, oldKey)
+					registryDirty = true
+				}
+			}
+
+			prevRec, exists := s.registry[k]
+			if !exists || prevRec.LastIP != item.IP || prevRec.Worker != wName || prevRec.MAC != macNorm || prevRec.Model != item.Model || prevRec.Firmware != item.Firmware {
+				registryDirty = true
+			}
+			s.registry[k] = WorkerRecord{
+				Key:          k,
+				SiteID:       site.ID,
+				MAC:          macNorm,
+				Worker:       wName,
+				LastIP:       item.IP,
+				Make:         item.Make,
+				Model:        item.Model,
+				Firmware:     item.Firmware,
+				LastSeenUnix: nowUnix,
+			}
+		}
+	}
+
+	// Сохраняем ранее известные IP этой площадки, если они временно пропали из снапшота
+	for _, rec := range s.registry {
+		if rec.SiteID == site.ID && rec.LastIP != "" && !ipSet[rec.LastIP] {
+			ipSet[rec.LastIP] = true
+			ips = append(ips, rec.LastIP)
+		}
+	}
+	s.knownIPs[site.ID] = ips
+
+	if registryDirty {
+		s.saveRegistryLocked()
+	}
+	s.mu.Unlock()
+
+	s.emitStateNow()
+}
+
+func (s *FarmService) sendRelayCommand(site SiteConfig, ip, action string) error {
+	serverURL := strings.TrimRight(strings.TrimSpace(site.ServerURL), "/")
+	siteTag := strings.TrimSpace(site.SiteTag)
+	apiKey := strings.TrimSpace(site.APIKey)
+
+	if serverURL == "" || siteTag == "" || apiKey == "" {
+		return fmt.Errorf("не заполнены параметры relay-сервера для площадки %s", site.Name)
+	}
+
+	payload, err := json.Marshal(relayCommandRequest{
+		IP:     ip,
+		Action: action,
+	})
+	if err != nil {
+		return err
+	}
+
+	url := fmt.Sprintf("%s/api/v1/client/sites/%s/command", serverURL, siteTag)
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", apiKey)
+
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("ошибка отправки команды на relay: %w", err)
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("relay HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	s.addLog(fmt.Sprintf("[%s] Команда %s -> %s отправлена через Relay API", site.Name, action, ip))
+	return nil
+}
