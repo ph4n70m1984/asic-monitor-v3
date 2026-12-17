@@ -339,11 +339,27 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           cat << 'EOF' > "$HOME/.local/bin/aarch64-linux-musl-gcc"
           #!/bin/sh
-          exec zig cc -target aarch64-linux-musl "$@"
+          args=""
+          for a in "$@"; do
+            case "$a" in
+              --target=aarch64-unknown-linux-musl|-target) continue ;;
+              aarch64-unknown-linux-musl) continue ;;
+              *) args="$args \"$(printf '%s' "$a" | sed 's/"/\\"/g')\"" ;;
+            esac
+          done
+          eval "exec zig cc -target aarch64-linux-musl $args"
           EOF
           cat << 'EOF' > "$HOME/.local/bin/aarch64-linux-musl-g++"
           #!/bin/sh
-          exec zig c++ -target aarch64-linux-musl "$@"
+          args=""
+          for a in "$@"; do
+            case "$a" in
+              --target=aarch64-unknown-linux-musl|-target) continue ;;
+              aarch64-unknown-linux-musl) continue ;;
+              *) args="$args \"$(printf '%s' "$a" | sed 's/"/\\"/g')\"" ;;
+            esac
+          done
+          eval "exec zig c++ -target aarch64-linux-musl $args"
           EOF
           cat << 'EOF' > "$HOME/.local/bin/aarch64-linux-musl-ar"
           #!/bin/sh
