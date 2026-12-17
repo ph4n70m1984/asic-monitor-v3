@@ -1,7 +1,9 @@
 package scanner
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"reflect"
 	"strings"
 	"time"
@@ -9,15 +11,33 @@ import (
 	"github.com/256foundation/asic-rs/go/asic_go"
 )
 
+func (e *Engine) probePorts(ip string) string {
+	ports := []string{"4028", "80", "443"}
+	parts := make([]string, 0, len(ports))
+
+	for _, p := range ports {
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		conn, err := e.dial(ctx, "tcp", net.JoinHostPort(ip, p))
+		cancel()
+		if err == nil {
+			_ = conn.Close()
+			parts = append(parts, p+":ok")
+		} else {
+			parts = append(parts, fmt.Sprintf("%s:fail(%v)", p, err))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
 func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID string, target PollTarget, user, pass string) (MinerOutput, error) {
 	ip := target.IP
 
 	e.ffiMu.Lock()
-	miner, err := f.GetMiner(ip)
+	miner, err1 := f.GetMiner(ip)
 	e.ffiMu.Unlock()
 
-	if err != nil {
-		// Повторная попытка идентификации после прогрева маршрута/ARP/WG-туннеля
+	err := err1
+	if err1 != nil {
 		time.Sleep(400 * time.Millisecond)
 		e.ffiMu.Lock()
 		miner, err = f.GetMiner(ip)
@@ -25,7 +45,13 @@ func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID string, target 
 	}
 
 	if err != nil {
-		errMsg := fmt.Sprintf("идентификация (GetMiner): %v", err)
+		probe := e.probePorts(ip)
+		var errMsg string
+		if err1 != nil && err != err1 {
+			errMsg = fmt.Sprintf("идентификация (GetMiner): попытка1=%v | попытка2=%v | порты=[%s]", err1, err, probe)
+		} else {
+			errMsg = fmt.Sprintf("идентификация (GetMiner): %v | порты=[%s]", err, probe)
+		}
 		return MinerOutput{IP: ip, SiteID: siteID, Online: false, LastError: errMsg}, err
 	}
 	defer func() {
@@ -56,7 +82,8 @@ func (e *Engine) pollWithFactory(f *asic_go.MinerFactory, siteID string, target 
 		lastDataErr = err
 	}
 	if data == nil {
-		errMsg := fmt.Sprintf("нет данных (GetData, последний логин '%s'): %v", lastUser, lastDataErr)
+		probe := e.probePorts(ip)
+		errMsg := fmt.Sprintf("нет данных (GetData, последний логин '%s'): %v | порты=[%s]", lastUser, lastDataErr, probe)
 		return MinerOutput{IP: ip, SiteID: siteID, Online: false, LastError: errMsg}, fmt.Errorf("%s", errMsg)
 	}
 
