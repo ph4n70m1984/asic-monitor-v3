@@ -39,6 +39,13 @@ jobs:
         with:
           targets: x86_64-pc-windows-gnu
 
+      - name: Cache Rust (Windows GNU)
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: third_party/asic-rs -> target
+          key: windows-gnu
+
       - name: Install MinGW-w64 (GCC)
         run: choco install mingw --no-progress -y
 
@@ -132,7 +139,18 @@ jobs:
           java-version: '21'
           cache: 'gradle'
 
+      - name: Cache Android SDK/NDK
+        id: cache-android-ndk
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-35
+            /usr/local/lib/android/sdk/build-tools/35.0.0
+            /usr/local/lib/android/sdk/ndk/27.2.12479018
+          key: android-sdk-35-ndk-27.2.12479018
+
       - name: Install Android SDK packages
+        if: steps.cache-android-ndk.outputs.cache-hit != 'true'
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
@@ -145,6 +163,13 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
+
+      - name: Cache Rust (Android arm64)
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: third_party/asic-rs -> target
+          key: android-arm64-ndk27
 
       - name: Build Frontend
         working-directory: frontend
@@ -286,6 +311,13 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Cache Rust (Linux amd64)
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: third_party/asic-rs -> target
+          key: linux-amd64
+
       - name: Install build deps
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build build-essential
 
@@ -324,6 +356,13 @@ jobs:
         with:
           targets: aarch64-unknown-linux-musl
 
+      - name: Cache Rust (OpenWrt ARMv8 musl)
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: third_party/asic-rs -> target
+          key: openwrt-arm64-musl
+
       - name: Install build deps & UPX
         run: |
           sudo apt-get update
@@ -333,6 +372,12 @@ jobs:
         uses: goto-bus-stop/setup-zig@v2
         with:
           version: 0.13.0
+
+      - name: Cache Zig artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/zig
+          key: zig-0.13.0-musl-arm64
 
       - name: Create zig cc/c++ wrappers for musl
         run: |
