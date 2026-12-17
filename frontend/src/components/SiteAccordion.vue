@@ -82,6 +82,8 @@ const emit = defineEmits<{
 const expanded = ref(props.defaultExpanded ?? true)
 const showAllInCompact = ref(false)
 
+const isAgentSite = computed(() => props.site.vpn_label === 'Агент' || (!props.site.use_vpn && !props.site.cidr))
+
 const filteredMiners = computed(() => {
   let list = props.site.miners || []
   switch (props.filter) {
@@ -215,14 +217,30 @@ const getHardwareBadges = (m: MinerView): {
             :class="site.alarm_count > 0 ? 'bg-red-500' : 'bg-emerald-500'"
           />
           <h3 class="font-extrabold text-[16px] truncate" :class="theme === 'light' ? 'text-slate-900' : 'text-zinc-100'">
-            {{ site.name }} <span v-if="site.vpn_label" class="font-bold opacity-80">— {{ site.vpn_label }}</span>
+            {{ site.name }}
+            <span v-if="isAgentSite" class="font-bold text-sky-600 dark:text-sky-400"> — Агент</span>
+            <span v-else-if="site.vpn_label" class="font-bold opacity-80"> — {{ site.vpn_label }}</span>
           </h3>
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
+          <!-- Бейдж Агент (API) -->
+          <span
+            v-if="isAgentSite"
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border"
+            :class="theme === 'light' ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-sky-500/15 text-sky-300 border-sky-500/30'"
+          >
+            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+              <path d="M2 17l10 5 10-5"/>
+              <path d="M2 12l10 5 10-5"/>
+            </svg>
+            <span>Агент (API)</span>
+          </span>
+
           <!-- Бейдж VPN -->
           <span
-            v-if="site.use_vpn"
+            v-else-if="site.use_vpn"
             class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border"
             :class="site.vpn_connected
               ? (theme === 'light' ? 'bg-slate-100 text-slate-700 border-slate-300' : 'bg-zinc-800 text-zinc-200 border-zinc-700')
@@ -243,7 +261,7 @@ const getHardwareBadges = (m: MinerView): {
             :class="theme === 'light'
               ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
               : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300'"
-            title="Пересканировать подсеть"
+            :title="isAgentSite ? 'Обновить данные с агента' : 'Пересканировать подсеть'"
           >
             <svg class="w-3.5 h-3.5" :class="{ 'animate-spin': isScanning }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
@@ -253,10 +271,12 @@ const getHardwareBadges = (m: MinerView): {
         </div>
       </div>
 
-      <!-- Подзаголовок карточки: количество ASIC • PH/s • CIDR + бейджи оффлайн/горячих -->
+      <!-- Подзаголовок карточки: количество ASIC • PH/s • CIDR или Агент (Relay API) + бейджи оффлайн/горячих -->
       <div class="mt-1.5 flex items-center justify-between gap-2 pl-4">
         <div class="text-[13px] font-medium truncate" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
-          {{ site.total_count }} ASIC • {{ site.total_ph.toFixed(2) }} PH/s • {{ site.cidr }}
+          {{ site.total_count }} ASIC • {{ site.total_ph.toFixed(2) }} PH/s •
+          <template v-if="isAgentSite">Агент (Relay API)</template>
+          <template v-else>{{ site.cidr }}</template>
         </div>
 
         <div class="flex items-center gap-1.5 shrink-0">

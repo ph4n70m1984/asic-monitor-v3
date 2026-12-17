@@ -31,23 +31,37 @@ func (s *FarmService) GetDashboardState() DashboardState {
 			continue
 		}
 
-		vpnConn, vpnLabel, vpnIP := s.router.ResolveSiteVPN(vpn.SiteRoute{
-			ID:           site.ID,
-			Name:         site.Name,
-			CIDR:         site.CIDR,
-			Enabled:      site.Enabled,
-			VPNMode:      site.VPNMode,
-			VPNProfileID: site.VPNProfileID,
-		})
+		isAgentMode := site.VPNMode == "server"
+		var vpnConn bool
+		var vpnLabel, vpnIP, cidr string
+		useVPN := false
+
+		if isAgentMode {
+			vpnLabel = "Агент"
+			cidr = ""
+			vpnConn = false
+			useVPN = false
+		} else {
+			vpnConn, vpnLabel, vpnIP = s.router.ResolveSiteVPN(vpn.SiteRoute{
+				ID:           site.ID,
+				Name:         site.Name,
+				CIDR:         site.CIDR,
+				Enabled:      site.Enabled,
+				VPNMode:      site.VPNMode,
+				VPNProfileID: site.VPNProfileID,
+			})
+			cidr = site.CIDR
+			useVPN = site.VPNMode != "direct" && (vpnLabel != "" || site.VPNMode == "profile")
+		}
 
 		group := SiteGroupView{
 			ID:           site.ID,
 			Name:         site.Name,
 			VPNLabel:     vpnLabel,
 			VPNIP:        vpnIP,
-			CIDR:         site.CIDR,
+			CIDR:         cidr,
 			VPNConnected: vpnConn,
-			UseVPN:       site.VPNMode != "direct" && (vpnLabel != "" || site.VPNMode == "profile"),
+			UseVPN:       useVPN,
 			Miners:       make([]MinerView, 0),
 		}
 

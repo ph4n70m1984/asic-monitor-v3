@@ -28,14 +28,16 @@ const emit = defineEmits<{
   (e: 'save', site: SiteConfig): void
 }>()
 
+const initialMode = props.site?.vpn_mode || (props.vpnProfiles.length > 0 ? 'auto' : 'direct')
+
 const form = ref<SiteConfig>({
   id: props.site?.id || `site-${Date.now()}`,
   name: props.site?.name || '',
-  cidr: props.site?.cidr || '192.168.2.0/24',
+  cidr: initialMode === 'server' ? '' : (props.site?.cidr || '192.168.2.0/24'),
   user: props.site?.user || '',
   pass: props.site?.pass || '',
   enabled: props.site?.enabled ?? true,
-  vpn_mode: props.site?.vpn_mode || (props.vpnProfiles.length > 0 ? 'auto' : 'direct'),
+  vpn_mode: initialMode,
   vpn_profile_id: props.site?.vpn_profile_id || (props.vpnProfiles[0]?.id || ''),
   server_url: props.site?.server_url || '',
   site_tag: props.site?.site_tag || '',
@@ -73,9 +75,10 @@ const submit = () => {
   }
   if (form.value.vpn_mode === 'server') {
     if (!form.value.server_url?.trim() || !form.value.site_tag?.trim() || !form.value.api_key?.trim()) {
-      errorMsg.value = 'Для режима «Сервер API» заполните Relay URL, тег площадки и API Key'
+      errorMsg.value = 'Для режима «Агент (API)» заполните Relay URL, тег площадки и API Key'
       return
     }
+    form.value.cidr = ''
   } else if (!form.value.cidr.trim()) {
     errorMsg.value = 'Укажите подсеть (CIDR)'
     return
@@ -100,7 +103,7 @@ const submit = () => {
           </h2>
           <p class="text-xs" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
             {{ form.vpn_mode === 'server'
-              ? 'Удалённый опрос через Relay API без VPN-туннеля'
+              ? 'Удалённый опрос через агент и Relay API (без VPN)'
               : 'Автоподбор паролей: Vnish (admin/admin), Bitmain (root/root)' }}
           </p>
         </div>
@@ -242,13 +245,13 @@ const submit = () => {
             </button>
             <button
               type="button"
-              @click="form.vpn_mode = 'server'"
+              @click="form.vpn_mode = 'server'; form.cidr = ''"
               class="py-2 px-2 rounded-lg text-xs font-bold transition"
               :class="form.vpn_mode === 'server'
                 ? 'bg-sky-600 text-white shadow-xs'
                 : (theme === 'light' ? 'text-slate-600' : 'text-zinc-400')"
             >
-              Сервер API
+              Агент (API)
             </button>
           </div>
 
@@ -273,6 +276,13 @@ const submit = () => {
             class="space-y-3 p-3.5 rounded-2xl border"
             :class="theme === 'light' ? 'bg-sky-50/60 border-sky-200' : 'bg-[#14161a] border-sky-500/30'"
           >
+            <div
+              class="text-[11px] rounded-lg px-2.5 py-1.5 border"
+              :class="theme === 'light' ? 'text-sky-800 bg-sky-100/70 border-sky-200' : 'text-sky-300 bg-sky-500/10 border-sky-500/30'"
+            >
+              Режим работы: <b>Агент (site-agent)</b> на роутере площадки → Relay-сервер.
+            </div>
+
             <div>
               <label class="block text-xs font-semibold mb-1" :class="theme === 'light' ? 'text-slate-700' : 'text-zinc-300'">
                 Relay URL (домен или IP сервера)

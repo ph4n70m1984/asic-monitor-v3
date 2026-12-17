@@ -19,7 +19,7 @@ const emit = defineEmits<{
 }>()
 
 const vpnBadgeText = (sc: SiteConfig) => {
-  if (sc.vpn_mode === 'server') return `Сервер API (${sc.site_tag || '—'})`
+  if (sc.vpn_mode === 'server') return `Агент (API): ${sc.site_tag || '—'}`
   if (sc.vpn_mode === 'direct') return 'Локальная сеть'
   if (sc.vpn_mode === 'profile') {
     const found = props.vpnProfiles.find(v => v.id === sc.vpn_profile_id)

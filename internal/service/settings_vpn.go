@@ -246,6 +246,11 @@ func (s *FarmService) SaveSites(sites []SiteConfig) error {
 	if sites == nil {
 		sites = make([]SiteConfig, 0)
 	}
+	for i := range sites {
+		if sites[i].VPNMode == "server" {
+			sites[i].CIDR = ""
+		}
+	}
 	s.sites = sites
 	writeErr := s.writeJSONFile(s.sitesPath, sites)
 	s.mu.Unlock()
@@ -309,6 +314,9 @@ func (s *FarmService) applyNetworkConfig() error {
 	}
 	var routes []vpn.SiteRoute
 	for _, st := range s.sites {
+		if st.VPNMode == "server" {
+			continue
+		}
 		mode := st.VPNMode
 		if mode == "" {
 			mode = "auto"
