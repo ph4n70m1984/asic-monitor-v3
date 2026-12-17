@@ -58,6 +58,26 @@ const emit = defineEmits<{
 const activeSection = ref<SettingsSection>('index')
 const searchQuery = ref('')
 
+// Стек технологий проекта для раздела «О приложении»
+const techStack = [
+  {
+    group: 'Языки',
+    items: ['Go 1.23', 'Rust (stable)', 'TypeScript', 'Vue 3 SFC', 'C/C++ (FFI / NDK)']
+  },
+  {
+    group: 'Платформы и UI',
+    items: ['Wails v3', 'Vue 3', 'Tailwind CSS', 'Android (Kotlin / Gradle)', 'Windows (MinGW-w64)']
+  },
+  {
+    group: 'Ядро, сеть и агенты',
+    items: ['asic-rs / asic-rs-ffi', 'cgo (Rust FFI)', 'WireGuard (userspace)', 'Relay REST API', 'OpenWrt (aarch64 musl / zig cc)']
+  },
+  {
+    group: 'Сборка и CI/CD',
+    items: ['Node.js 20', 'CMake & Ninja', 'Zig 0.13.0', 'UPX', 'GitHub Actions']
+  }
+]
+
 // Локальные формы
 const thresholdsForm = ref<MonitorThresholds>({ ...props.thresholds })
 const thresholdsSavedMsg = ref(false)
@@ -167,8 +187,8 @@ const sections = computed(() => {
     {
       id: 'about' as SettingsSection,
       title: 'О приложении',
-      subtitle: `Версия v${props.updateInfo?.current_version || '3.0.0'}`,
-      keywords: 'версия обновление update скачать установить changelog о приложении',
+      subtitle: `Версия v${props.updateInfo?.current_version || '3.0.0'} • стек и модули`,
+      keywords: 'версия обновление update скачать установить changelog о приложении стек библиотеки языки go rust vue wails',
       badge: props.updateInfo?.has_update ? `v${props.updateInfo.latest_version}` : '',
       badgeCls: 'bg-sky-500/15 text-sky-500 border-sky-500/30',
       icon: 'info'
@@ -1009,49 +1029,82 @@ const handleImportJSON = async () => {
       </section>
 
       <!-- РАЗДЕЛ: О приложении и обновления -->
-      <section
-        v-else-if="activeSection === 'about'"
-        class="p-4 rounded-2xl border space-y-3"
-        :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
-      >
-        <div class="flex items-center justify-between gap-2">
-          <div>
-            <h3 class="font-extrabold text-[15px]">ASIC Monitor</h3>
-            <p class="text-xs" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
-              Текущая версия: v{{ updateInfo?.current_version || '3.0.0' }}
-            </p>
+      <div v-else-if="activeSection === 'about'" class="space-y-4">
+        <section
+          class="p-4 rounded-2xl border space-y-3"
+          :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="font-extrabold text-[15px]">ASIC Monitor</h3>
+              <p class="text-xs" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+                Текущая версия: v{{ updateInfo?.current_version || '3.0.0' }}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              :disabled="checkingUpdate"
+              @click="emit('check-updates')"
+              class="px-3.5 py-2 rounded-xl border text-xs font-bold transition"
+              :class="theme === 'light'
+                ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
+                : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200'"
+            >
+              {{ checkingUpdate ? 'Проверка...' : 'Проверить' }}
+            </button>
+          </div>
+
+          <div v-if="updateStatusMsg" class="text-xs font-bold text-emerald-500">
+            {{ updateStatusMsg }}
+          </div>
+          <div v-if="updateErrorMsg" class="text-xs font-bold text-red-500">
+            {{ updateErrorMsg }}
           </div>
 
           <button
+            v-if="updateInfo?.has_update"
             type="button"
-            :disabled="checkingUpdate"
-            @click="emit('check-updates')"
-            class="px-3.5 py-2 rounded-xl border text-xs font-bold transition"
-            :class="theme === 'light'
-              ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
-              : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200'"
+            :disabled="installingUpdate"
+            @click="emit('install-update')"
+            class="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-extrabold"
           >
-            {{ checkingUpdate ? 'Проверка...' : 'Проверить' }}
+            {{ installingUpdate ? 'Скачивание и установка...' : `Скачать и установить v${updateInfo.latest_version}` }}
           </button>
-        </div>
+        </section>
 
-        <div v-if="updateStatusMsg" class="text-xs font-bold text-emerald-500">
-          {{ updateStatusMsg }}
-        </div>
-        <div v-if="updateErrorMsg" class="text-xs font-bold text-red-500">
-          {{ updateErrorMsg }}
-        </div>
-
-        <button
-          v-if="updateInfo?.has_update"
-          type="button"
-          :disabled="installingUpdate"
-          @click="emit('install-update')"
-          class="w-full py-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-extrabold"
+        <section
+          class="p-4 rounded-2xl border space-y-3.5"
+          :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
         >
-          {{ installingUpdate ? 'Скачивание и установка...' : `Скачать и установить v${updateInfo.latest_version}` }}
-        </button>
-      </section>
+          <div>
+            <h3 class="font-extrabold text-[15px]">Стек и используемые модули</h3>
+            <p class="text-xs" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+              Языки, библиотеки и инструменты сборки проекта
+            </p>
+          </div>
+
+          <div class="space-y-3">
+            <div v-for="block in techStack" :key="block.group" class="space-y-1.5">
+              <div class="text-[11px] font-bold uppercase tracking-wider opacity-60">
+                {{ block.group }}
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <span
+                  v-for="tech in block.items"
+                  :key="tech"
+                  class="px-2.5 py-1 rounded-lg border text-xs font-mono font-bold"
+                  :class="theme === 'light'
+                    ? 'bg-slate-50 border-slate-200 text-slate-800'
+                    : 'bg-[#121316] border-zinc-800 text-zinc-200'"
+                >
+                  {{ tech }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
     </template>
   </main>
 </template>
