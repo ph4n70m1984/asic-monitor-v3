@@ -382,7 +382,7 @@ jobs:
         run: |
           mkdir -p dist/agent
           CGO_ENABLED=1 GOOS=linux GOARCH=arm64 CC=aarch64-linux-musl-gcc \
-            CGO_LDFLAGS="-L$PWD/third_party/asic-rs/target/aarch64-unknown-linux-musl/release -lasic_rs_ffi -lm -ldl -lpthread -static" \
+            CGO_LDFLAGS="-L$PWD/third_party/asic-rs/target/aarch64-unknown-linux-musl/release -lasic_rs_ffi -lunwind -lm -ldl -lpthread -static" \
             go build -trimpath -ldflags="-s -w -linkmode external -extldflags '-static'" -o dist/agent/site-agent-linux-arm64 ./cmd/site-agent
           file dist/agent/site-agent-linux-arm64
           upx --best --lzma dist/agent/site-agent-linux-arm64
