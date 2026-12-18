@@ -54,6 +54,18 @@ public class WailsJSBridge {
     }
 
     @JavascriptInterface
+    public void startForegroundService(String json) {
+        if (DEBUG) Log.d(TAG, "startForegroundService called: " + json);
+        bridge.startForegroundService(json);
+    }
+
+    @JavascriptInterface
+    public void stopForegroundService() {
+        if (DEBUG) Log.d(TAG, "stopForegroundService called");
+        bridge.stopForegroundService();
+    }
+
+    @JavascriptInterface
     public void log(String level, String message) {
         switch (level.toLowerCase()) {
             case "debug":

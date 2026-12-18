@@ -1,5 +1,6 @@
 package com.wails.app;
 
+import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -8,6 +9,7 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -22,9 +24,35 @@ public class WailsForegroundService extends android.app.Service {
     private static final String CHANNEL_ID = "asic_duty_monitor";
     private static final int NOTIFICATION_ID = 0x57A1; // "WAI"
 
+    private PowerManager.WakeLock wakeLock;
+
+    @SuppressLint("WakelockTimeout")
+    private void acquireWakeLock() {
+        if (wakeLock == null) {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            if (pm != null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "asicmonitor:DutyWakeLock");
+                wakeLock.setReferenceCounted(false);
+            }
+        }
+        if (wakeLock != null && !wakeLock.isHeld()) {
+            wakeLock.acquire();
+        }
+    }
+
+    private void releaseWakeLock() {
+        if (wakeLock != null && wakeLock.isHeld()) {
+            try {
+                wakeLock.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+            releaseWakeLock();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE);
             } else {
@@ -33,6 +61,8 @@ public class WailsForegroundService extends android.app.Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+
+        acquireWakeLock();
 
         String title = "ASIC Monitor • Режим «Дежурный»";
         String text = "Фоновый мониторинг фермы активен";
@@ -87,6 +117,7 @@ public class WailsForegroundService extends android.app.Service {
 
     @Override
     public void onDestroy() {
+        releaseWakeLock();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE);
         } else {

@@ -125,7 +125,7 @@ func (r *NetRouter) ReconnectAll() (int, error) {
 	return reconnected, firstErr
 }
 
-// CheckAndHeal проверяет LastHandshake активных туннелей; если он старше maxAge (например, 15с),
+// CheckAndHeal проверяет LastHandshake активных туннелей; если он старше maxAge (например, 180с),
 // перепривязывает UDP-сокет к текущему маршруту (актуально при включении Xray или смене Wi-Fi/LTE)
 func (r *NetRouter) CheckAndHeal(maxAge time.Duration) []string {
 	r.mu.RLock()
@@ -143,8 +143,8 @@ func (r *NetRouter) CheckAndHeal(maxAge time.Duration) []string {
 		sinceLast := time.Since(e.lastReconnect)
 		r.mu.RUnlock()
 
-		// Защита от слишком частых переподключений (не чаще раза в 12 секунд на профиль)
-		if sinceLast < 12*time.Second {
+		// Защита от слишком частых переподключений (не чаще раза в 60 секунд на профиль)
+		if sinceLast < 60*time.Second {
 			continue
 		}
 

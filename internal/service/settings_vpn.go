@@ -273,9 +273,9 @@ func (s *FarmService) SaveSites(sites []SiteConfig) error {
 }
 
 func (s *FarmService) healVPNIfStale() {
-	healed := s.router.CheckAndHeal(15 * time.Second)
+	healed := s.router.CheckAndHeal(180 * time.Second)
 	if len(healed) > 0 {
-		s.addLog(fmt.Sprintf("Авто-перепривязка UDP-сокета WG (LastHandshake > 15с): %v", healed))
+		s.addLog(fmt.Sprintf("Авто-перепривязка UDP-сокета WG (LastHandshake > 180с): %v", healed))
 		s.emitStateNow()
 	}
 }
