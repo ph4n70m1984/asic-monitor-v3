@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
 import { Events, Call } from '@wailsio/runtime'
 import { FarmService } from '../bindings/asic-monitor/internal/service'
 import SiteAccordion, { MinerView, ScanProgress } from './components/SiteAccordion.vue'
@@ -49,7 +49,7 @@ const toggleTheme = () => {
   localStorage.setItem('asic_theme', theme.value)
 }
 
-const state = ref<DashboardState>({
+const state = shallowRef<DashboardState>({
   total_count: 0,
   active_count: 0,
   alarm_count: 0,

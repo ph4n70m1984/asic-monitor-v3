@@ -345,7 +345,7 @@ func (s *FarmService) RescanSite(siteID string) {
 		if target.VPNMode == "server" {
 			s.addLog(fmt.Sprintf("Запрос снапшота «%s» с relay-сервера (%s)...", target.Name, target.ServerURL))
 			s.pollSiteFromRelay(*target)
-			s.emitStateNow()
+			s.emitStateForce()
 			return
 		}
 		s.healVPNIfStale()
@@ -360,6 +360,7 @@ func (s *FarmService) RescanSite(siteID string) {
 		if len(ips) > 0 {
 			s.pollSiteStreaming(*target, ips)
 		}
+		s.emitStateForce()
 	}()
 }
 
@@ -468,5 +469,5 @@ func (s *FarmService) pollAllKnown() {
 		}
 	}
 
-	s.emitStateNow()
+	s.emitStateForce()
 }

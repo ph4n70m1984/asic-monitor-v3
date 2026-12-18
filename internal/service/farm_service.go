@@ -48,6 +48,7 @@ type FarmService struct {
 	pluginStates        map[string]bool
 	pluginConfigs       map[string]map[string]any
 	pluginMgr           *plugins.Manager
+	lastEmitUnix        int64
 	cancel              context.CancelFunc
 }
 
@@ -113,9 +114,30 @@ func workerKey(siteID, worker string) string {
 }
 
 func (s *FarmService) emitStateNow() {
-	if s.app != nil {
-		s.app.Event.Emit("farm:state", s.GetDashboardState())
+	if s.app == nil {
+		return
 	}
+	now := time.Now().UnixMilli()
+	s.mu.Lock()
+	if now-s.lastEmitUnix < 1500 {
+		s.mu.Unlock()
+		return
+	}
+	s.lastEmitUnix = now
+	s.mu.Unlock()
+
+	s.app.Event.Emit("farm:state", s.GetDashboardState())
+}
+
+func (s *FarmService) emitStateForce() {
+	if s.app == nil {
+		return
+	}
+	s.mu.Lock()
+	s.lastEmitUnix = time.Now().UnixMilli()
+	s.mu.Unlock()
+
+	s.app.Event.Emit("farm:state", s.GetDashboardState())
 }
 
 func (s *FarmService) addLog(msg string) {

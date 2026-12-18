@@ -426,8 +426,22 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
       <div
         v-for="m in visibleMiners"
         :key="`${m.site_id}-${m.worker}-${m.ip}`"
+        v-memo="[
+          m.online,
+          m.is_mining,
+          m.is_alarm,
+          m.is_hot,
+          Math.round(m.hashrate_th),
+          m.max_chip_temp,
+          m.active_boards,
+          m.total_boards,
+          m.pool_url || m.stratum_url || '',
+          m.last_seen_unix,
+          isForeignPool(m),
+          theme
+        ]"
         @click="menuOpen = false; emit('inspect-miner', m)"
-        class="px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition cursor-pointer"
+        class="miner-row px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition cursor-pointer"
         :class="[
           rowBorderClass(m),
           !m.online
@@ -617,3 +631,10 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.miner-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 0 76px;
+}
+</style>
