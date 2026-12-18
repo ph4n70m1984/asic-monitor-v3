@@ -10,15 +10,15 @@ homepage: https://github.com/ph4n70m1984/asic-monitor
 license: MIT
 
 depends:
-  - libgtk-3-0
-  - libwebkit2gtk-4.1-0
+  - libgtk-4-1
+  - libwebkitgtk-6.0-4
   - libnotify4
 
 overrides:
   rpm:
     depends:
-      - gtk3
-      - webkit2gtk4.1
+      - gtk4
+      - webkitgtk6.0
       - libnotify
 
 contents:
@@ -26,6 +26,10 @@ contents:
     dst: /usr/bin/asic-monitor
     file_info:
       mode: 0755
+  - src: ./build/bin/libasic_rs_ffi.so
+    dst: /usr/bin/libasic_rs_ffi.so
+    file_info:
+      mode: 0644
   - src: ./build/appicon.png
     dst: /usr/share/icons/hicolor/256x256/apps/asic-monitor.png
     file_info:
