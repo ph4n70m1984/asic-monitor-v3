@@ -56,6 +56,7 @@ type siteState struct {
 
 type RelayServer struct {
 	mu           sync.RWMutex
+	saveMu       sync.Mutex // защита от одновременной записи snapshots.json.tmp
 	siteKeys     map[string]string
 	sites        map[string]*siteState
 	filePath     string
@@ -112,6 +113,8 @@ func (s *RelayServer) saveSnapshots() {
 	if s.snapshotPath == "" {
 		return
 	}
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 
 	s.mu.RLock()
 	out := make(map[string]persistedSiteSnapshot, len(s.sites))
@@ -121,7 +124,7 @@ func (s *RelayServer) saveSnapshots() {
 		}
 		out[tag] = persistedSiteSnapshot{
 			UpdatedUnix: st.updatedUnix,
-			Miners:      st.miners,
+			Miners:      append([]json.RawMessage(nil), st.miners...),
 		}
 	}
 	s.mu.RUnlock()
@@ -223,14 +226,18 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	start := time.Now()
 	body, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 	if err != nil {
+		log.Printf("push: READ_ERR from=%s dur=%v err=%v", r.RemoteAddr, time.Since(start), err)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "failed to read body"})
 		return
 	}
+	log.Printf("push: IN from=%s bytes=%d dur=%v", r.RemoteAddr, len(body), time.Since(start))
 
 	var payload PushPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
+		log.Printf("push: PARSE_ERR from=%s err=%v", r.RemoteAddr, err)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
 		return
 	}
@@ -238,6 +245,7 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 	siteTag := strings.TrimSpace(payload.SiteTag)
 	apiKey := strings.TrimSpace(r.Header.Get("X-API-Key"))
 	if siteTag == "" || !s.isValidKey(siteTag, apiKey) {
+		log.Printf("push: UNAUTH from=%s site=%q", r.RemoteAddr, siteTag)
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
 	}
@@ -263,7 +271,7 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 		cmds = []PendingCommand{}
 	}
 
-	log.Printf("push: site=%s miners=%d dispatched_cmds=%d", siteTag, len(payload.Miners), len(cmds))
+	log.Printf("push: OK site=%s miners=%d dispatched_cmds=%d dur=%v", siteTag, len(payload.Miners), len(cmds), time.Since(start))
 	writeJSON(w, http.StatusOK, PushResponse{
 		OK:       true,
 		Commands: cmds,
