@@ -519,7 +519,7 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
           </div>
         </div>
 
-        <!-- Правая часть: ровные колонки цифр + шеврон -->
+        <!-- Правая часть: статус / оффлайн -->
         <div v-if="!m.online" class="flex items-center gap-1.5 shrink-0">
           <span class="px-2.5 py-1 rounded-lg text-[12px] font-bold bg-red-500/15 text-red-400 border border-red-500/25 whitespace-nowrap">
             Оффлайн
@@ -534,9 +534,10 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
           <span class="text-base leading-none pl-0.5 opacity-35">›</span>
         </div>
 
+        <!-- Правая часть: онлайн (цифры + кнопки перезагрузки и паузы) -->
         <div v-else class="flex items-center gap-1.5 shrink-0">
           <span
-            class="px-2 py-1 rounded-lg text-[13px] font-mono font-bold tabular-nums whitespace-nowrap min-w-[82px] text-right"
+            class="px-2 py-1 rounded-lg text-[13px] font-mono font-bold tabular-nums whitespace-nowrap min-w-[78px] text-right"
             :class="m.is_alarm
               ? 'bg-red-500/15 text-red-400 border border-red-500/25'
               : !m.is_mining
@@ -547,7 +548,7 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
           </span>
 
           <span
-            class="px-2 py-1 rounded-lg text-[13px] font-mono font-bold tabular-nums whitespace-nowrap min-w-[58px] text-right"
+            class="px-2 py-1 rounded-lg text-[13px] font-mono font-bold tabular-nums whitespace-nowrap min-w-[54px] text-right"
             :class="m.is_hot
               ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
               : (theme === 'light' ? 'bg-slate-100 text-slate-700' : 'bg-zinc-800/90 text-zinc-300')"
@@ -555,7 +556,42 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
             {{ m.is_hot ? '🔥' : '' }}{{ m.max_chip_temp > 0 ? `${m.max_chip_temp.toFixed(1)}°` : '—' }}
           </span>
 
-          <span class="text-base leading-none pl-0.5 opacity-35">›</span>
+          <!-- Кнопка перезагрузки -->
+          <button
+            type="button"
+            @click.stop="emit('restart-miner', m)"
+            class="w-7 h-7 rounded-lg border flex items-center justify-center transition shrink-0"
+            :class="theme === 'light'
+              ? 'bg-white hover:bg-amber-50 border-slate-200 text-slate-600 hover:text-amber-700'
+              : 'bg-zinc-800/80 hover:bg-amber-500/20 border-zinc-700 text-zinc-300 hover:text-amber-300'"
+            title="Перезагрузить"
+          >
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+          </button>
+
+          <!-- Кнопка пауза / старт -->
+          <button
+            type="button"
+            @click.stop="emit('toggle-miner', m)"
+            class="w-7 h-7 rounded-lg border flex items-center justify-center transition shrink-0"
+            :class="m.is_mining
+              ? (theme === 'light'
+                ? 'bg-white hover:bg-red-50 border-slate-200 text-slate-600 hover:text-red-600'
+                : 'bg-zinc-800/80 hover:bg-red-500/20 border-zinc-700 text-zinc-300 hover:text-red-400')
+              : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-500'"
+            :title="m.is_mining ? 'Поставить на паузу' : 'Запустить майнинг'"
+          >
+            <svg v-if="m.is_mining" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="4" width="4" height="16" rx="1" />
+              <rect x="14" y="4" width="4" height="16" rx="1" />
+            </svg>
+            <svg v-else class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="6 4 20 12 6 20 6 4" />
+            </svg>
+          </button>
         </div>
       </div>
 
