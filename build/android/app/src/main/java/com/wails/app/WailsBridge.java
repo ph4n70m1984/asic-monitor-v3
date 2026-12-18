@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -704,6 +705,20 @@ public class WailsBridge {
                             new String[]{"android.permission.POST_NOTIFICATIONS"}, 1001);
                 }
 
+                int notificationId = (int) (System.currentTimeMillis() & 0x0fffffff);
+                Intent openIntent = new Intent(activity, MainActivity.class);
+                openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    piFlags |= PendingIntent.FLAG_IMMUTABLE;
+                }
+                PendingIntent pendingIntent = PendingIntent.getActivity(
+                        activity, notificationId, openIntent, piFlags
+                );
+
                 Notification n = new NotificationCompat.Builder(activity, channelId)
                         .setSmallIcon(R.mipmap.ic_launcher)
                         .setContentTitle(title)
@@ -713,10 +728,11 @@ public class WailsBridge {
                         .setColorized(true)
                         .setLights(accentColor, 1000, 1000)
                         .setPriority(priority)
+                        .setContentIntent(pendingIntent)
                         .setAutoCancel(true)
                         .build();
 
-                nm.notify((int) (System.currentTimeMillis() & 0x0fffffff), n);
+                nm.notify(notificationId, n);
                 emitEvent("common:notification", "{\"ok\":true}");
             } catch (Exception e) {
                 Log.e(TAG, "postNotification failed", e);

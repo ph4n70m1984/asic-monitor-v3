@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -406,6 +407,20 @@ public class MainActivity extends AppCompatActivity {
                     return;
                 }
 
+                int notificationId = (int) (System.currentTimeMillis() & 0x0fffffff);
+                Intent openIntent = new Intent(this, MainActivity.class);
+                openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                        | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+
+                int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    piFlags |= PendingIntent.FLAG_IMMUTABLE;
+                }
+                PendingIntent pendingIntent = PendingIntent.getActivity(
+                        this, notificationId, openIntent, piFlags
+                );
+
                 Notification notification = new NotificationCompat.Builder(this, channelId)
                         .setSmallIcon(R.mipmap.ic_launcher)
                         .setContentTitle(title)
@@ -415,10 +430,11 @@ public class MainActivity extends AppCompatActivity {
                         .setColorized(true)
                         .setLights(accentColor, 1000, 1000)
                         .setPriority(priority)
+                        .setContentIntent(pendingIntent)
                         .setAutoCancel(true)
                         .build();
 
-                nm.notify((int) (System.currentTimeMillis() & 0x0fffffff), notification);
+                nm.notify(notificationId, notification);
             } catch (Exception e) {
                 Log.e(TAG, "showColoredNotification failed", e);
             }
