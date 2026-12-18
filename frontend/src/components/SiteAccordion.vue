@@ -87,6 +87,7 @@ const emit = defineEmits<{
 
 const expanded = ref(props.defaultExpanded ?? true)
 const showAllInCompact = ref(false)
+const menuOpen = ref(false)
 
 const isAgentSite = computed(() => props.site.vpn_label === 'Агент' || (!props.site.use_vpn && !props.site.cidr))
 
@@ -104,6 +105,8 @@ const staleAgeText = computed(() => {
   }
   return formatLastSeen(props.site.updated_unix)
 })
+
+const isFiltered = computed(() => props.filter !== 'all' || !!(props.searchQuery || '').trim())
 
 const filteredMiners = computed(() => {
   let list = props.site.miners || []
@@ -136,7 +139,7 @@ const filteredMiners = computed(() => {
 })
 
 const visibleMiners = computed(() => {
-  if (props.density === 'compact' && !showAllInCompact.value && !props.searchQuery && props.filter === 'all') {
+  if (props.density === 'compact' && !showAllInCompact.value && !isFiltered.value) {
     return filteredMiners.value.slice(0, 8)
   }
   return filteredMiners.value
@@ -155,6 +158,36 @@ const formatPoolHost = (rawUrl?: string): string => {
   return parts.length >= 2 ? parts.slice(-2).join('.') : s
 }
 
+// Статистика пулов по площадке: единый пул или выявление доминирующего при расхождении
+const poolStats = computed(() => {
+  const counts = new Map<string, number>()
+  for (const m of props.site.miners || []) {
+    const h = formatPoolHost(m.pool_url || m.stratum_url)
+    if (h) counts.set(h, (counts.get(h) || 0) + 1)
+  }
+  const sorted = Array.from(counts.entries()).sort((a, b) => b[1] - a[1])
+  const uniqueCount = sorted.length
+  let dominantHost = ''
+  if (uniqueCount === 1) {
+    dominantHost = sorted[0][0]
+  } else if (uniqueCount > 1 && sorted[0][1] > sorted[1][1]) {
+    dominantHost = sorted[0][0]
+  }
+  return { uniqueCount, dominantHost }
+})
+
+const commonPoolHost = computed(() =>
+  poolStats.value.uniqueCount === 1 ? poolStats.value.dominantHost : ''
+)
+
+const isForeignPool = (m: MinerView): boolean => {
+  if (poolStats.value.uniqueCount <= 1) return false
+  const h = formatPoolHost(m.pool_url || m.stratum_url)
+  if (!h) return false
+  if (!poolStats.value.dominantHost) return true
+  return h !== poolStats.value.dominantHost
+}
+
 const cleanModelName = (raw: string): string => {
   let s = raw.trim()
   s = s.replace(/PlusPlus/gi, '++').replace(/Plus/gi, '+')
@@ -163,10 +196,10 @@ const cleanModelName = (raw: string): string => {
   return s.trim()
 }
 
-const getHardwareBadges = (m: MinerView): {
+const getHardwareParts = (m: MinerView): {
   brand: string
-  modelLabel: string
-  brandType: 'whatsminer' | 'antminer' | 'other'
+  model: string
+  fw: string
   isVnish: boolean
 } => {
   const makeRaw = (m.make || '').trim()
@@ -182,16 +215,9 @@ const getHardwareBadges = (m: MinerView): {
   const isAntminer = makeLow.includes('antminer') || makeLow.includes('bitmain') || modelLow.includes('antminer') || /^[st]\d{2}/i.test(modelRaw)
 
   let brand = ''
-  let brandType: 'whatsminer' | 'antminer' | 'other' = 'other'
-  if (isWhatsminer) {
-    brand = 'WhatsMiner'
-    brandType = 'whatsminer'
-  } else if (isAntminer) {
-    brand = 'Antminer'
-    brandType = 'antminer'
-  } else if (makeRaw) {
-    brand = makeRaw
-  }
+  if (isWhatsminer) brand = 'WhatsMiner'
+  else if (isAntminer) brand = 'Antminer'
+  else if (makeRaw) brand = makeRaw
 
   let model = modelRaw
   if (brand && model.toLowerCase().startsWith(brand.toLowerCase())) {
@@ -199,41 +225,54 @@ const getHardwareBadges = (m: MinerView): {
   }
   model = cleanModelName(model)
 
-  const modelParts: string[] = []
-  if (model) modelParts.push(model)
+  let fw = ''
   if (isVnish) {
-    modelParts.push('Vnish')
+    fw = 'Vnish'
   } else if (fwRaw && !fwLow.includes('stock') && fwRaw.toLowerCase() !== brand.toLowerCase()) {
-    modelParts.push(fwRaw)
+    fw = fwRaw
   }
 
-  return {
-    brand,
-    modelLabel: modelParts.join(' • '),
-    brandType,
-    isVnish
-  }
+  return { brand, model, fw, isVnish }
+}
+
+const rowBorderClass = (m: MinerView): string => {
+  if (!m.online || m.is_alarm) return 'border-l-2 border-l-red-500'
+  if (m.is_hot || isForeignPool(m)) return 'border-l-2 border-l-amber-500'
+  return 'border-l-2 border-l-transparent'
+}
+
+const triggerBatchAction = (action: 'resume' | 'pause') => {
+  menuOpen.value = false
+  emit('site-batch-action', props.site.id, props.site.name, action)
 }
 </script>
 
 <template>
   <section
-    class="rounded-2xl border overflow-hidden transition-colors shadow-xs"
+    v-if="!isFiltered || filteredMiners.length > 0"
+    class="rounded-2xl border overflow-visible transition-colors shadow-xs"
     :class="isStale
       ? (theme === 'light' ? 'bg-white border-amber-300' : 'bg-[#1a1b1e] border-amber-500/40')
       : (theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800')"
   >
-    <!-- Шапка карточки контейнера / площадки -->
+    <!-- Невидимый фон для закрытия меню ⋯ по клику мимо -->
+    <div
+      v-if="menuOpen"
+      class="fixed inset-0 z-20"
+      @click="menuOpen = false"
+    />
+
+    <!-- Шапка площадки -->
     <div
       @click="expanded = !expanded"
-      class="px-4 py-3.5 cursor-pointer transition select-none"
+      class="px-4 py-3 cursor-pointer transition select-none rounded-t-2xl"
       :class="theme === 'light' ? 'bg-white hover:bg-slate-50/80' : 'bg-[#202226] hover:bg-[#26282d]'"
     >
       <div class="flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 min-w-0">
           <span
-            class="text-xs transition-transform shrink-0"
-            :class="[expanded ? 'rotate-0' : '-rotate-90', theme === 'light' ? 'text-slate-600' : 'text-zinc-400']"
+            class="text-[11px] transition-transform shrink-0 opacity-60"
+            :class="expanded ? 'rotate-0' : '-rotate-90'"
           >
             ▼
           </span>
@@ -245,44 +284,29 @@ const getHardwareBadges = (m: MinerView): {
           />
           <h3 class="font-extrabold text-[16px] truncate" :class="theme === 'light' ? 'text-slate-900' : 'text-zinc-100'">
             {{ site.name }}
-            <span v-if="isAgentSite" class="font-bold text-sky-600 dark:text-sky-400"> — Агент</span>
-            <span v-else-if="site.use_vpn && site.vpn_label" class="font-bold text-indigo-600 dark:text-indigo-400"> — {{ site.vpn_label }}</span>
-            <span v-else-if="site.vpn_label" class="font-bold opacity-80"> — {{ site.vpn_label }}</span>
           </h3>
+
+          <span
+            v-if="isAgentSite && isStale"
+            class="px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0"
+            :class="theme === 'light'
+              ? 'bg-amber-50 text-amber-800 border-amber-300'
+              : 'bg-amber-500/15 text-amber-300 border-amber-500/40'"
+          >
+            Нет связи
+          </span>
+          <span
+            v-else-if="site.use_vpn && !site.vpn_connected"
+            class="px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0"
+            :class="theme === 'light'
+              ? 'bg-red-50 text-red-700 border-red-300'
+              : 'bg-red-500/15 text-red-300 border-red-500/30'"
+          >
+            VPN off
+          </span>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
-          <!-- Бейдж Агент (API) -->
-          <span
-            v-if="isAgentSite"
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border"
-            :class="isStale
-              ? (theme === 'light' ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-amber-500/15 text-amber-300 border-amber-500/40')
-              : (theme === 'light' ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-sky-500/15 text-sky-300 border-sky-500/30')"
-          >
-            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-              <path d="M2 17l10 5 10-5"/>
-              <path d="M2 12l10 5 10-5"/>
-            </svg>
-            <span>{{ isStale ? 'Агент (нет связи)' : 'Агент (API)' }}</span>
-          </span>
-
-          <!-- Бейдж VPN -->
-          <span
-            v-else-if="site.use_vpn"
-            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border"
-            :class="site.vpn_connected
-              ? (theme === 'light' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30')
-              : (theme === 'light' ? 'bg-red-50 text-red-700 border-red-300' : 'bg-red-500/15 text-red-300 border-red-500/30')"
-          >
-            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm3 8H9V7a3 3 0 1 1 6 0v3z"/>
-            </svg>
-            <span>{{ site.vpn_ip || site.vpn_label || 'VPN' }}</span>
-          </span>
-
-          <!-- Кнопка пересканировать -->
+        <div class="flex items-center gap-1.5 shrink-0 relative z-30">
           <button
             type="button"
             :disabled="isScanning"
@@ -298,36 +322,78 @@ const getHardwareBadges = (m: MinerView): {
               <path d="M21 3v5h-5" />
             </svg>
           </button>
+
+          <div v-if="site.total_count > 0" class="relative">
+            <button
+              type="button"
+              @click.stop="menuOpen = !menuOpen"
+              class="w-8 h-8 rounded-full border flex items-center justify-center transition font-bold text-sm"
+              :class="theme === 'light'
+                ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
+                : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300'"
+              title="Действия с площадкой"
+            >
+              ⋯
+            </button>
+
+            <div
+              v-if="menuOpen"
+              @click.stop
+              class="absolute right-0 mt-1.5 w-52 rounded-xl border shadow-xl z-30 py-1 text-xs font-bold"
+              :class="theme === 'light'
+                ? 'bg-white border-slate-200 text-slate-800'
+                : 'bg-[#1f2126] border-zinc-700 text-zinc-100'"
+            >
+              <button
+                type="button"
+                @click="triggerBatchAction('resume')"
+                class="w-full px-3.5 py-2.5 text-left flex items-center gap-2 transition hover:bg-emerald-500/15 text-emerald-500"
+              >
+                <span>▶</span>
+                <span>Запустить все ({{ site.name }})</span>
+              </button>
+              <button
+                type="button"
+                @click="triggerBatchAction('pause')"
+                class="w-full px-3.5 py-2.5 text-left flex items-center gap-2 transition hover:bg-red-500/15 text-red-500"
+              >
+                <span>⏸</span>
+                <span>Остановить все ({{ site.name }})</span>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
-      <!-- Подзаголовок карточки: количество ASIC • PH/s • CIDR или Агент (API) • локальное время -->
-      <div class="mt-1.5 flex items-center justify-between gap-2 pl-4">
-        <div class="text-[13px] font-medium truncate" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
-          {{ site.total_count }} ASIC • {{ site.total_ph.toFixed(2) }} PH/s •
-          <template v-if="isAgentSite">
-            Агент (API)<span v-if="site.updated_unix && site.updated_unix > 0" class="font-mono" :class="isStale ? 'text-amber-500 font-bold' : ''">
-              • {{ formatLocalTime(site.updated_unix) }}<template v-if="isStale"> (устарело: {{ staleAgeText }})</template>
-            </span><span v-else-if="isStale" class="text-amber-500 font-bold"> • {{ staleAgeText }}</span>
+      <!-- Подзаголовок -->
+      <div class="mt-1 flex items-center justify-between gap-2 pl-5">
+        <div class="text-[12px] font-medium truncate" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+          {{ site.total_count }} ASIC • {{ site.total_ph.toFixed(2) }} PH/s
+          <template v-if="commonPoolHost">
+            • <span class="font-mono" :class="theme === 'light' ? 'text-cyan-700' : 'text-cyan-300/90'">{{ commonPoolHost }}</span>
           </template>
-          <template v-else>{{ site.cidr }}</template>
+          <template v-else-if="poolStats.uniqueCount > 1">
+            • <span class="font-bold" :class="theme === 'light' ? 'text-amber-700' : 'text-amber-400'">⚠ разные пулы ({{ poolStats.uniqueCount }})</span>
+          </template>
+          <template v-if="isAgentSite && site.updated_unix && site.updated_unix > 0">
+            • <span class="font-mono" :class="isStale ? 'text-amber-500 font-bold' : ''">{{ formatLocalTime(site.updated_unix) }}</span>
+            <span v-if="isStale" class="text-amber-500 font-bold"> ({{ staleAgeText }})</span>
+          </template>
+          <template v-else-if="site.cidr"> • {{ site.cidr }}</template>
         </div>
 
         <div class="flex items-center gap-1.5 shrink-0">
           <span
             v-if="site.offline_count > 0"
-            class="px-2.5 py-0.5 rounded-full text-xs font-bold"
-            :class="theme === 'light' ? 'bg-red-100 text-red-800' : 'bg-red-500/20 text-red-300'"
+            class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-500/15 text-red-400 border border-red-500/25"
           >
-            🔴 {{ site.offline_count }} оффлайн
+            {{ site.offline_count }} оффлайн
           </span>
-
           <span
             v-if="site.hot_count > 0"
-            class="px-2.5 py-0.5 rounded-full text-xs font-bold"
-            :class="theme === 'light' ? 'bg-amber-100 text-amber-800' : 'bg-amber-500/20 text-amber-300'"
+            class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/25"
           >
-            🔥 {{ site.hot_count }} горячих
+            🔥 {{ site.hot_count }}
           </span>
         </div>
       </div>
@@ -348,231 +414,148 @@ const getHardwareBadges = (m: MinerView): {
       </div>
     </div>
 
-    <!-- Содержимое аккордеона: групповые кнопки площадки + список ASIC -->
+    <!-- Список ASIC -->
     <div
-      v-show="expanded"
-      class="border-t divide-y"
+      v-show="expanded || isFiltered"
+      class="border-t divide-y rounded-b-2xl overflow-hidden"
       :class="[
         isStale ? 'opacity-60' : '',
         theme === 'light' ? 'border-slate-100 divide-slate-100' : 'border-zinc-800 divide-zinc-800/80'
       ]"
     >
-      <!-- Панель запуска/остановки для текущей площадки -->
-      <div
-        v-if="site.total_count > 0"
-        class="px-3.5 py-2.5 grid grid-cols-2 gap-2"
-        :class="theme === 'light' ? 'bg-slate-50/80' : 'bg-[#17181c]'"
-      >
-        <button
-          type="button"
-          @click.stop="emit('site-batch-action', site.id, site.name, 'resume')"
-          class="py-2 px-3 rounded-xl bg-[#16a36b] hover:bg-[#138c5b] text-white font-extrabold text-[13px] transition flex items-center justify-center gap-1.5 truncate"
-        >
-          <span>▶ Запустить все {{ site.name }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click.stop="emit('site-batch-action', site.id, site.name, 'pause')"
-          class="py-2 px-3 rounded-xl bg-[#dc3535] hover:bg-[#c52b2b] text-white font-extrabold text-[13px] transition flex items-center justify-center gap-1.5 truncate"
-        >
-          <span>⏸ Остановить все {{ site.name }}</span>
-        </button>
-      </div>
-
-      <div v-if="visibleMiners.length === 0" class="px-4 py-6 text-center text-sm" :class="theme === 'light' ? 'text-slate-400' : 'text-zinc-500'">
-        Нет устройств по выбранному фильтру
-      </div>
-
       <div
         v-for="m in visibleMiners"
         :key="`${m.site_id}-${m.worker}-${m.ip}`"
-        @click="emit('inspect-miner', m)"
-        class="px-3.5 py-2.5 flex items-center justify-between gap-2 transition cursor-pointer"
+        @click="menuOpen = false; emit('inspect-miner', m)"
+        class="px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition cursor-pointer"
         :class="[
+          rowBorderClass(m),
           !m.online
-            ? (theme === 'light' ? 'bg-red-50/90 hover:bg-red-100/70' : 'bg-red-950/35 hover:bg-red-950/50')
+            ? (theme === 'light' ? 'bg-red-50/50 hover:bg-red-50' : 'bg-red-950/20 hover:bg-red-950/35')
             : m.is_alarm
-              ? (theme === 'light' ? 'bg-red-50/60 hover:bg-red-100/50' : 'bg-red-950/20 hover:bg-red-950/35')
+              ? (theme === 'light' ? 'bg-red-50/30 hover:bg-red-50/70' : 'bg-red-950/10 hover:bg-red-950/25')
               : (theme === 'light' ? 'hover:bg-slate-50' : 'hover:bg-[#222429]')
         ]"
       >
-        <!-- Иконка + Воркер / Стратум / Бренд и Модель -->
-        <div class="flex items-start gap-2 min-w-0 flex-1">
-          <svg
-            class="w-4 h-4 shrink-0 self-start mt-0.5"
-            :class="!m.online || m.is_alarm ? 'text-red-500' : (theme === 'light' ? 'text-slate-400' : 'text-zinc-500')"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
+        <!-- Левая часть: 3 чётких уровня (воркер / стратум / бренд и модель) -->
+        <div class="min-w-0 flex-1 flex flex-col gap-1">
+          <!-- 1. Воркер -->
+          <span
+            class="font-bold text-[15px] leading-tight truncate"
+            :title="`IP: ${m.ip} (нажмите для подробностей)`"
+            :class="!m.online
+              ? (theme === 'light' ? 'text-red-800' : 'text-red-300')
+              : (theme === 'light' ? 'text-slate-900' : 'text-zinc-100')"
           >
-            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
-          </svg>
+            {{ m.worker || m.ip }}
+          </span>
 
-          <div class="min-w-0 flex-1 flex flex-col gap-1">
-            <!-- 1. Строка: Имя воркера -->
-            <div class="min-w-0">
-              <span
-                class="font-extrabold text-[15px] leading-tight block truncate"
-                :title="`IP: ${m.ip} (нажмите для подробностей)`"
-                :class="!m.online
-                  ? (theme === 'light' ? 'text-red-800' : 'text-red-300')
-                  : (theme === 'light' ? 'text-slate-900' : 'text-zinc-100')"
-              >
-                {{ m.worker || m.ip }}
-              </span>
-            </div>
-
-            <!-- 2. Строка: Стратум (URL пула) -->
-            <div v-if="m.pool_url || m.stratum_url" class="flex items-center min-w-0">
-              <span
-                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono font-bold truncate max-w-[200px]"
-                :class="theme === 'light'
-                  ? 'bg-cyan-50 text-cyan-800 border-cyan-200'
-                  : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'"
-                :title="m.pool_url || m.stratum_url"
-              >
-                <svg class="w-3 h-3 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="10"/>
-                  <path d="M2 12h20"/>
-                  <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
-                </svg>
-                <span class="truncate">{{ formatPoolHost(m.pool_url || m.stratum_url) }}</span>
-              </span>
-            </div>
-
-            <!-- 3. Строка: Бренд + Модель + Индикатор плат -->
-            <div
-              v-if="getHardwareBadges(m).brand || getHardwareBadges(m).modelLabel || (m.online && m.total_boards > 0 && m.active_boards < m.total_boards)"
-              class="flex items-center gap-1.5 min-w-0 flex-wrap"
+          <!-- 2. Стратум (подсветка янтарным, если пул отличается от основного на площадке) -->
+          <div v-if="m.pool_url || m.stratum_url" class="flex items-center min-w-0">
+            <span
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-mono leading-none truncate max-w-full"
+              :class="isForeignPool(m)
+                ? (theme === 'light'
+                  ? 'bg-amber-50 border-amber-300 text-amber-900 font-bold'
+                  : 'bg-amber-500/15 border-amber-500/40 text-amber-300 font-bold')
+                : (theme === 'light'
+                  ? 'bg-cyan-50/70 border-cyan-200/80 text-cyan-800'
+                  : 'bg-zinc-800/80 border-zinc-700/70 text-cyan-300/90')"
+              :title="isForeignPool(m)
+                ? `Пул отличается от основного на площадке: ${m.pool_url || m.stratum_url}`
+                : (m.pool_url || m.stratum_url)"
             >
-              <span
-                v-if="getHardwareBadges(m).brand"
-                class="px-2 py-0.5 rounded-lg border text-[11px] font-extrabold leading-tight whitespace-nowrap"
-                :class="getHardwareBadges(m).brandType === 'whatsminer'
-                  ? (theme === 'light' ? 'bg-sky-100 text-sky-900 border-sky-200' : 'bg-sky-500/20 text-sky-300 border-sky-500/30')
-                  : getHardwareBadges(m).brandType === 'antminer'
-                    ? (theme === 'light' ? 'bg-amber-100 text-amber-900 border-amber-200' : 'bg-amber-500/20 text-amber-300 border-amber-500/30')
-                    : (theme === 'light' ? 'bg-slate-100 text-slate-700 border-slate-200' : 'bg-zinc-800 text-zinc-300 border-zinc-700')"
-              >
-                {{ getHardwareBadges(m).brand }}
-              </span>
+              <span v-if="isForeignPool(m)" class="shrink-0 leading-none">⚠</span>
+              <svg v-else class="w-3 h-3 shrink-0 opacity-70" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"/>
+                <path d="M2 12h20"/>
+                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+              </svg>
+              <span class="truncate">{{ formatPoolHost(m.pool_url || m.stratum_url) }}</span>
+            </span>
+          </div>
 
-              <span
-                v-if="getHardwareBadges(m).modelLabel"
-                class="px-2 py-0.5 rounded-lg border text-[11px] font-extrabold leading-tight truncate max-w-[130px]"
-                :title="getHardwareBadges(m).modelLabel"
-                :class="getHardwareBadges(m).isVnish
-                  ? (theme === 'light' ? 'bg-emerald-100 text-emerald-900 border-emerald-200' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30')
-                  : (theme === 'light' ? 'bg-indigo-100 text-indigo-900 border-indigo-200' : 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30')"
-              >
-                {{ getHardwareBadges(m).modelLabel }}
-              </span>
-
-              <span
-                v-if="m.online && m.total_boards > 0 && m.active_boards < m.total_boards"
-                class="px-1.5 py-0.5 rounded-md border text-[10px] font-mono font-extrabold bg-red-500/15 text-red-500 border-red-500/30 whitespace-nowrap"
-                title="Не все хешборды активны"
-              >
-                {{ m.active_boards }}/{{ m.total_boards }} плат
-              </span>
-            </div>
-
-            <!-- Короткая причина оффлайна прямо в карточке -->
-            <div
-              v-if="!m.online && m.last_error"
-              class="text-[11px] font-mono truncate opacity-80"
-              :class="theme === 'light' ? 'text-red-700' : 'text-red-300'"
+          <!-- 3. Бренд + модель + прошивка (+ бейдж отвала плат) -->
+          <div class="flex items-center gap-1.5 min-w-0 flex-wrap text-[12px] leading-tight">
+            <span
+              v-if="getHardwareParts(m).brand || getHardwareParts(m).model"
+              class="truncate"
+              :class="theme === 'light' ? 'text-slate-600' : 'text-zinc-300'"
             >
-              {{ m.last_error }}
-            </div>
+              <strong
+                v-if="getHardwareParts(m).brand"
+                class="font-semibold"
+                :class="theme === 'light' ? 'text-slate-800' : 'text-zinc-200'"
+              >{{ getHardwareParts(m).brand }}</strong>
+              <template v-if="getHardwareParts(m).brand && getHardwareParts(m).model"> </template>
+              <span v-if="getHardwareParts(m).model">{{ getHardwareParts(m).model }}</span>
+            </span>
+
+            <span
+              v-if="getHardwareParts(m).fw"
+              class="px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap"
+              :class="getHardwareParts(m).isVnish
+                ? (theme === 'light' ? 'border-emerald-300 text-emerald-700' : 'border-emerald-500/40 text-emerald-300')
+                : (theme === 'light' ? 'border-slate-300 text-slate-600' : 'border-zinc-700 text-zinc-400')"
+            >
+              {{ getHardwareParts(m).fw }}
+            </span>
+
+            <span
+              v-if="m.online && m.total_boards > 0 && m.active_boards < m.total_boards"
+              class="px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold leading-none bg-red-500/15 text-red-400 border-red-500/30 whitespace-nowrap"
+              title="Не все хешборды активны"
+            >
+              {{ m.active_boards }}/{{ m.total_boards }} плат
+            </span>
+          </div>
+
+          <div
+            v-if="!m.online && m.last_error"
+            class="text-[11px] font-mono truncate opacity-80"
+            :class="theme === 'light' ? 'text-red-700' : 'text-red-300'"
+          >
+            {{ m.last_error }}
           </div>
         </div>
 
-        <!-- Вариант 1: ОФФЛАЙН-воркер -->
+        <!-- Правая часть: ровные колонки цифр + шеврон -->
         <div v-if="!m.online" class="flex items-center gap-1.5 shrink-0">
-          <span
-            class="px-2.5 py-1 rounded-lg text-[12px] font-extrabold whitespace-nowrap"
-            :class="theme === 'light' ? 'bg-red-100 text-red-800' : 'bg-red-500/25 text-red-300'"
-          >
+          <span class="px-2.5 py-1 rounded-lg text-[12px] font-bold bg-red-500/15 text-red-400 border border-red-500/25 whitespace-nowrap">
             Оффлайн
           </span>
-
           <span
             v-if="m.last_seen_unix > 0"
-            class="px-2 py-1 rounded-lg text-[11px] font-bold tabular-nums whitespace-nowrap"
+            class="px-2 py-1 rounded-lg text-[11px] font-mono tabular-nums whitespace-nowrap min-w-[44px] text-right"
             :class="theme === 'light' ? 'bg-slate-100 text-slate-600' : 'bg-zinc-800 text-zinc-400'"
           >
             {{ formatLastSeen(m.last_seen_unix) }}
           </span>
-
-          <button
-            type="button"
-            @click.stop="emit('remove-worker', m.site_id, m.worker)"
-            class="w-8 h-8 rounded-lg border flex items-center justify-center transition"
-            :class="theme === 'light'
-              ? 'bg-white hover:bg-red-100 border-slate-200 text-slate-600 hover:text-red-700'
-              : 'bg-zinc-800 hover:bg-red-500/20 border-zinc-700 text-zinc-400 hover:text-red-300'"
-            title="Удалить оффлайн-воркер из реестра"
-          >
-            ✕
-          </button>
+          <span class="text-base leading-none pl-0.5 opacity-35">›</span>
         </div>
 
-        <!-- Вариант 2: ОНЛАЙН-воркер (Хешрейт + Температура + Кнопки) -->
         <div v-else class="flex items-center gap-1.5 shrink-0">
           <span
-            class="px-2.5 py-1 rounded-lg text-[13px] font-extrabold tabular-nums whitespace-nowrap"
+            class="px-2 py-1 rounded-lg text-[13px] font-mono font-bold tabular-nums whitespace-nowrap min-w-[82px] text-right"
             :class="m.is_alarm
-              ? (theme === 'light' ? 'bg-red-100 text-red-800' : 'bg-red-500/20 text-red-300')
+              ? 'bg-red-500/15 text-red-400 border border-red-500/25'
               : !m.is_mining
-                ? (theme === 'light' ? 'bg-slate-200 text-slate-700' : 'bg-zinc-700 text-zinc-300')
-                : (theme === 'light' ? 'bg-emerald-100/90 text-emerald-900' : 'bg-emerald-500/20 text-emerald-300')"
+                ? (theme === 'light' ? 'bg-slate-200 text-slate-600' : 'bg-zinc-800 text-zinc-400')
+                : (theme === 'light' ? 'bg-slate-100 text-slate-800' : 'bg-zinc-800/90 text-zinc-100')"
           >
             {{ m.is_mining ? `${Math.round(m.hashrate_th)} TH/s` : 'Пауза' }}
           </span>
 
           <span
-            class="px-2.5 py-1 rounded-lg text-[13px] font-extrabold tabular-nums whitespace-nowrap"
+            class="px-2 py-1 rounded-lg text-[13px] font-mono font-bold tabular-nums whitespace-nowrap min-w-[58px] text-right"
             :class="m.is_hot
-              ? (theme === 'light' ? 'bg-amber-100 text-amber-900' : 'bg-amber-500/20 text-amber-300')
-              : (theme === 'light' ? 'bg-sky-100 text-sky-900' : 'bg-sky-500/20 text-sky-300')"
+              ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+              : (theme === 'light' ? 'bg-slate-100 text-slate-700' : 'bg-zinc-800/90 text-zinc-300')"
           >
-            {{ m.is_hot ? '🔥 ' : '' }}{{ m.max_chip_temp > 0 ? `${m.max_chip_temp.toFixed(1)} °C` : '0.0 °C' }}
+            {{ m.is_hot ? '🔥' : '' }}{{ m.max_chip_temp > 0 ? `${m.max_chip_temp.toFixed(1)}°` : '—' }}
           </span>
 
-          <button
-            type="button"
-            @click.stop="emit('restart-miner', m)"
-            class="w-8 h-8 rounded-lg border flex items-center justify-center transition"
-            :class="theme === 'light'
-              ? 'bg-slate-100 hover:bg-amber-100 border-slate-200 text-slate-700'
-              : 'bg-zinc-800 hover:bg-amber-500/20 border-zinc-700 text-zinc-300'"
-            title="Перезагрузить"
-          >
-            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-              <path d="M21 3v5h-5" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
-            @click.stop="emit('toggle-miner', m)"
-            class="w-9 h-8 rounded-lg flex items-center justify-center transition text-white shadow-2xs"
-            :class="m.is_mining
-              ? 'bg-emerald-500 hover:bg-emerald-600'
-              : 'bg-slate-400 hover:bg-emerald-500'"
-            :title="m.is_mining ? 'Выключить майнинг' : 'Включить майнинг'"
-          >
-            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2v10" />
-              <path d="M18.4 6.6a9 9 0 1 1-12.77.04" />
-            </svg>
-          </button>
+          <span class="text-base leading-none pl-0.5 opacity-35">›</span>
         </div>
       </div>
 
@@ -581,16 +564,16 @@ const getHardwareBadges = (m: MinerView): {
         v-if="hiddenCount > 0"
         type="button"
         @click="showAllInCompact = true"
-        class="w-full py-3 text-center text-[13px] font-bold transition"
+        class="w-full py-2.5 text-center text-[13px] font-bold transition"
         :class="theme === 'light' ? 'text-slate-600 hover:bg-slate-50' : 'text-zinc-400 hover:bg-zinc-800/60'"
       >
-        Показать все {{ filteredMiners.length }} устройств в {{ site.name }} (ещё {{ hiddenCount }})
+        Показать все {{ filteredMiners.length }} в {{ site.name }} (ещё {{ hiddenCount }})
       </button>
       <button
         v-else-if="showAllInCompact && filteredMiners.length > 8 && density === 'compact'"
         type="button"
         @click="showAllInCompact = false"
-        class="w-full py-2.5 text-center text-xs font-bold transition"
+        class="w-full py-2 text-center text-xs font-bold transition"
         :class="theme === 'light' ? 'text-slate-500 hover:bg-slate-50' : 'text-zinc-500 hover:bg-zinc-800/60'"
       >
         Свернуть список

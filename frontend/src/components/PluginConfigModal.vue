@@ -26,9 +26,21 @@ export interface PluginManifest {
   config: Record<string, any>
 }
 
+export interface SiteOption {
+  id: string
+  name: string
+}
+
+interface PoolRuleRow {
+  site_id: string
+  stratums: string
+  worker: string
+}
+
 const props = defineProps<{
   theme: 'dark' | 'light'
   plugin: PluginManifest | null
+  sites?: SiteOption[]
 }>()
 
 const emit = defineEmits<{
@@ -37,6 +49,43 @@ const emit = defineEmits<{
 }>()
 
 const form = ref<Record<string, any>>({})
+const poolRules = ref<PoolRuleRow[]>([])
+
+const parsePoolRules = (raw: string): PoolRuleRow[] => {
+  const rows: PoolRuleRow[] = []
+  for (const line of String(raw || '').split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const parts = trimmed.split('|')
+    if (parts.length < 2) continue
+    rows.push({
+      site_id: parts[0].trim(),
+      stratums: parts[1].trim(),
+      worker: (parts[2] || '').trim()
+    })
+  }
+  return rows
+}
+
+const serializePoolRules = (rows: PoolRuleRow[]): string => {
+  return rows
+    .filter(r => r.site_id.trim() !== '' && (r.stratums.trim() !== '' || r.worker.trim() !== ''))
+    .map(r => `${r.site_id.trim()} | ${r.stratums.trim()} | ${r.worker.trim()}`)
+    .join('\n')
+}
+
+const addPoolRule = () => {
+  const defaultSiteId = props.sites && props.sites.length > 0 ? props.sites[0].id : '*'
+  poolRules.value.push({
+    site_id: defaultSiteId,
+    stratums: '',
+    worker: ''
+  })
+}
+
+const removePoolRule = (idx: number) => {
+  poolRules.value.splice(idx, 1)
+}
 
 watch(() => props.plugin, (p) => {
   if (!p) return
@@ -45,11 +94,48 @@ watch(() => props.plugin, (p) => {
     next[f.key] = p.config?.[f.key] ?? f.default ?? (f.type === 'bool' ? false : f.type === 'number' ? 0 : '')
   }
   form.value = next
+
+  if (p.id === 'pool-guard') {
+    poolRules.value = parsePoolRules(next.rules || '')
+  } else {
+    poolRules.value = []
+  }
 }, { immediate: true })
+
+const selectedSiteIDs = (key: string): string[] => {
+  const raw = String(form.value[key] || '')
+  return raw
+    .split(',')
+    .map(s => s.trim())
+    .filter(Boolean)
+}
+
+const isSiteSelected = (key: string, siteId: string): boolean => {
+  return selectedSiteIDs(key).includes(siteId)
+}
+
+const toggleSiteChip = (key: string, siteId: string) => {
+  if (!siteId) {
+    form.value[key] = ''
+    return
+  }
+  const current = selectedSiteIDs(key)
+  const idx = current.indexOf(siteId)
+  if (idx >= 0) {
+    current.splice(idx, 1)
+  } else {
+    current.push(siteId)
+  }
+  form.value[key] = current.join(', ')
+}
 
 const onSave = () => {
   if (!props.plugin) return
-  emit('save', props.plugin.id, { ...form.value })
+  const payload = { ...form.value }
+  if (props.plugin.id === 'pool-guard') {
+    payload.rules = serializePoolRules(poolRules.value)
+  }
+  emit('save', props.plugin.id, payload)
   emit('close')
 }
 </script>
@@ -69,7 +155,7 @@ const onSave = () => {
           :class="theme === 'light' ? 'border-slate-200' : 'border-zinc-700'">✕</button>
       </div>
 
-      <div class="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
+      <div class="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
         <div v-for="f in plugin.fields" :key="f.key" class="space-y-1">
           <!-- Bool -->
           <label v-if="f.type === 'bool'" class="flex items-center justify-between gap-3 p-2.5 rounded-xl border cursor-pointer"
@@ -84,7 +170,112 @@ const onSave = () => {
               {{ f.label }}
             </label>
 
-            <select v-if="f.type === 'select'" v-model="form[f.key]"
+            <!-- Визуальный редактор правил для pool-guard -->
+            <div v-if="plugin.id === 'pool-guard' && f.key === 'rules'" class="space-y-2.5 pt-1">
+              <div
+                v-if="poolRules.length === 0"
+                class="p-3 rounded-xl border border-dashed text-center text-xs opacity-60"
+                :class="theme === 'light' ? 'border-slate-300 bg-slate-50' : 'border-zinc-700 bg-[#121316]'"
+              >
+                Правила не добавлены — мониторинг не активен
+              </div>
+
+              <div
+                v-for="(rule, idx) in poolRules"
+                :key="idx"
+                class="p-3 rounded-xl border space-y-2"
+                :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <select
+                    v-model="rule.site_id"
+                    class="flex-1 px-2.5 py-1.5 rounded-lg border text-xs font-bold"
+                    :class="theme === 'light' ? 'bg-white border-slate-300 text-slate-900' : 'bg-[#1a1b1e] border-zinc-700 text-zinc-100'"
+                  >
+                    <option value="*">Все площадки (*)</option>
+                    <option v-for="st in (sites || [])" :key="st.id" :value="st.id">
+                      {{ st.name }} ({{ st.id }})
+                    </option>
+                  </select>
+
+                  <button
+                    type="button"
+                    @click="removePoolRule(idx)"
+                    class="w-7 h-7 rounded-lg border text-xs font-bold text-red-500 hover:bg-red-500/15 transition shrink-0"
+                    :class="theme === 'light' ? 'border-slate-300' : 'border-zinc-700'"
+                    title="Удалить правило"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div class="space-y-1">
+                  <span class="block text-[10px] font-bold uppercase opacity-60">Разрешённые пулы (через запятую)</span>
+                  <input
+                    v-model="rule.stratums"
+                    type="text"
+                    :placeholder="form.use_regex ? '^stratum\\+tcp://.*trustpool\\.cc' : 'trustpool.cc, emcd.io'"
+                    class="w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono"
+                    :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#1a1b1e] border-zinc-700'"
+                  />
+                </div>
+
+                <div class="space-y-1">
+                  <span class="block text-[10px] font-bold uppercase opacity-60">Префикс или имя воркера</span>
+                  <input
+                    v-model="rule.worker"
+                    type="text"
+                    :placeholder="form.use_regex ? '^WorkerName\\..*' : 'WorkerName.'"
+                    class="w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono"
+                    :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#1a1b1e] border-zinc-700'"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                @click="addPoolRule"
+                class="w-full py-2 rounded-xl border border-dashed text-xs font-extrabold transition"
+                :class="theme === 'light'
+                  ? 'border-emerald-400 text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                  : 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20'"
+              >
+                + Добавить правило
+              </button>
+            </div>
+
+            <!-- Чипы выбора площадок для поля site_ids -->
+            <div v-else-if="f.key === 'site_ids' && sites && sites.length > 0" class="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                @click="toggleSiteChip(f.key, '')"
+                class="px-3 py-1.5 rounded-xl border text-xs font-bold transition"
+                :class="selectedSiteIDs(f.key).length === 0
+                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                  : (theme === 'light'
+                    ? 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+                    : 'bg-zinc-800/80 text-zinc-400 border-zinc-700 hover:bg-zinc-800')"
+              >
+                Все площадки
+              </button>
+
+              <button
+                v-for="st in sites"
+                :key="st.id"
+                type="button"
+                @click="toggleSiteChip(f.key, st.id)"
+                class="px-3 py-1.5 rounded-xl border text-xs font-bold transition"
+                :class="isSiteSelected(f.key, st.id)
+                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                  : (theme === 'light'
+                    ? 'bg-slate-100 text-slate-600 border-slate-300 hover:bg-slate-200'
+                    : 'bg-zinc-800/80 text-zinc-400 border-zinc-700 hover:bg-zinc-800')"
+              >
+                {{ st.name }}
+              </button>
+            </div>
+
+            <select v-else-if="f.type === 'select'" v-model="form[f.key]"
               class="w-full px-3 py-2 rounded-xl border text-sm font-mono"
               :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'">
               <option v-for="opt in f.options" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
@@ -102,7 +293,7 @@ const onSave = () => {
               class="w-full px-3 py-2 rounded-xl border text-sm font-mono"
               :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'" />
 
-            <p v-if="f.help" class="text-[11px] opacity-60">{{ f.help }}</p>
+            <p v-if="f.help && !(plugin.id === 'pool-guard' && f.key === 'rules')" class="text-[11px] opacity-60">{{ f.help }}</p>
           </template>
         </div>
       </div>

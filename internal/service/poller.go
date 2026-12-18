@@ -460,6 +460,7 @@ func (s *FarmService) pollAllKnown() {
 						"max_temp_c":          m.MaxChipTemp,
 						"is_mining":           m.IsMining,
 						"online":              m.Online,
+						"pool_url":            m.PoolURL,
 					},
 					UnixTime: nowUnix,
 				})

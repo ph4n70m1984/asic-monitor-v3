@@ -179,6 +179,8 @@ func (s *FarmService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	psCfg := s.pluginConfigs["power-scheduler"]
 	arEnabled := s.pluginStates["auto-reboot"]
 	arCfg := s.pluginConfigs["auto-reboot"]
+	pgEnabled := s.pluginStates["pool-guard"]
+	pgCfg := s.pluginConfigs["pool-guard"]
 	s.mu.RUnlock()
 
 	s.pluginMgr.Register(
@@ -190,6 +192,11 @@ func (s *FarmService) ServiceStartup(ctx context.Context, _ application.ServiceO
 		plugins.NewAutoReboot(),
 		arEnabled,
 		arCfg,
+	)
+	s.pluginMgr.Register(
+		plugins.NewPoolGuard(),
+		pgEnabled,
+		pgCfg,
 	)
 	s.addLog(fmt.Sprintf("Плагинов зарегистрировано: %d", len(s.pluginMgr.ListManifests())))
 

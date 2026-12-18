@@ -877,6 +877,7 @@ const deleteSite = async (id: string) => {
     <PluginConfigModal
       :theme="theme"
       :plugin="editingPlugin"
+      :sites="siteConfigs"
       @close="editingPlugin = null"
       @save="handleSavePluginConfig"
     />
