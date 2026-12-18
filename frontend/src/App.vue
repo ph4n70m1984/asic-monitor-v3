@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { Events, Call } from '@wailsio/runtime'
 import { FarmService } from '../bindings/asic-monitor/internal/service'
 import SiteAccordion, { MinerView, ScanProgress } from './components/SiteAccordion.vue'
 import SiteModal, { SiteConfig } from './components/SiteModal.vue'
 import VPNModal, { VPNProfileConfig } from './components/VPNModal.vue'
 import MinerDetailSheet from './components/MinerDetailSheet.vue'
+import PluginConfigModal, { type PluginManifest } from './components/PluginConfigModal.vue'
 import SitesView from './components/SitesView.vue'
 import LogsView from './components/LogsView.vue'
 import SettingsView from './components/SettingsView.vue'
@@ -29,6 +30,10 @@ const reconnectingVPN = ref(false)
 // Детальная карточка / шторка майнера
 const inspectedMinerIP = ref<string | null>(null)
 const inspectedMinerSite = ref<string>('')
+
+// Плагины
+const plugins = ref<PluginManifest[]>([])
+const editingPlugin = ref<PluginManifest | null>(null)
 
 // Состояние автообновления
 const updateInfo = ref<UpdateCheckResult | null>(null)
@@ -230,6 +235,44 @@ const handleTestPush = async () => {
   }
 }
 
+// --- Управление плагинами (через сгенерированные биндинги FarmService) ---
+const loadPlugins = async () => {
+  try {
+    const res = await FarmService.ListPlugins()
+    plugins.value = Array.isArray(res) ? (res as unknown as PluginManifest[]) : []
+  } catch (err) {
+    console.error('loadPlugins error:', err)
+  }
+}
+
+const handleTogglePlugin = async (pluginId: string, enabled: boolean) => {
+  try {
+    await FarmService.SetPluginEnabled(pluginId, enabled)
+    await loadPlugins()
+  } catch (err) {
+    console.error('SetPluginEnabled error:', err)
+  }
+}
+
+const handleConfigurePlugin = (pluginId: string) => {
+  editingPlugin.value = plugins.value.find(p => p.id === pluginId) || null
+}
+
+const handleSavePluginConfig = async (pluginId: string, config: Record<string, any>) => {
+  try {
+    await FarmService.SavePluginConfig(pluginId, config)
+    await loadPlugins()
+  } catch (err) {
+    console.error('SavePluginConfig error:', err)
+  }
+}
+
+watch(activeTab, (tab) => {
+  if (tab === 'settings') {
+    loadPlugins()
+  }
+})
+
 const loadInitial = async () => {
   try {
     const initial = await FarmService.GetDashboardState()
@@ -272,6 +315,7 @@ const loadInitial = async () => {
     siteConfigs.value = Array.isArray(sites) ? (sites as any) : []
     const vpns = await FarmService.GetVPNProfiles()
     vpnProfiles.value = Array.isArray(vpns) ? vpns : []
+    await loadPlugins()
   } catch (err) {
     console.error('Ошибка загрузки:', err)
   }
@@ -721,7 +765,7 @@ const deleteSite = async (id: string) => {
       :logs="state.logs"
     />
 
-<!-- ВКЛАДКА 4: НАСТРОЙКИ -->
+    <!-- ВКЛАДКА 4: НАСТРОЙКИ -->
     <SettingsView
       v-else
       :theme="theme"
@@ -735,6 +779,7 @@ const deleteSite = async (id: string) => {
       :update-status-msg="updateStatusMsg"
       :update-error-msg="updateErrorMsg"
       :test-push-msg="testPushMsg"
+      :plugins="plugins"
       @save-thresholds="saveThresholds"
       @save-vendor-creds="saveVendorCredentials"
       @save-polling="savePollingSettings"
@@ -742,6 +787,8 @@ const deleteSite = async (id: string) => {
       @test-push="handleTestPush"
       @check-updates="checkUpdates(false)"
       @install-update="installUpdateNow"
+      @toggle-plugin="handleTogglePlugin"
+      @configure-plugin="handleConfigurePlugin"
       @config-imported="loadInitial()"
     />
 
@@ -808,7 +855,7 @@ const deleteSite = async (id: string) => {
         :class="activeTab === 'settings' ? 'text-emerald-600' : (theme === 'light' ? 'text-slate-500' : 'text-zinc-400')"
       >
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
         </svg>
         <span>Настройки</span>
       </button>
@@ -824,6 +871,14 @@ const deleteSite = async (id: string) => {
       @toggle-miner="handleToggleMiner"
       @restart-miner="handleRestartMiner"
       @remove-worker="handleRemoveWorker"
+    />
+
+    <!-- Модалка настроек плагина (JSON-схема) -->
+    <PluginConfigModal
+      :theme="theme"
+      :plugin="editingPlugin"
+      @close="editingPlugin = null"
+      @save="handleSavePluginConfig"
     />
 
     <!-- Модалка площадки -->

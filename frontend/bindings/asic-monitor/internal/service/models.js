@@ -89,6 +89,13 @@ export class DashboardState {
              */
             this["updated_at"] = "";
         }
+        if (!("updated_unix" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["updated_unix"] = 0;
+        }
         if (!("thresholds" in $$source)) {
             /**
              * @member
@@ -120,18 +127,18 @@ export class DashboardState {
      * @returns {DashboardState}
      */
     static createFrom($$source = {}) {
-        const $$createField11_0 = $$createType0;
-        const $$createField12_0 = $$createType1;
-        const $$createField13_0 = $$createType3;
+        const $$createField12_0 = $$createType0;
+        const $$createField13_0 = $$createType1;
+        const $$createField14_0 = $$createType3;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("thresholds" in $$parsedSource) {
-            $$parsedSource["thresholds"] = $$createField11_0($$parsedSource["thresholds"]);
+            $$parsedSource["thresholds"] = $$createField12_0($$parsedSource["thresholds"]);
         }
         if ("logs" in $$parsedSource) {
-            $$parsedSource["logs"] = $$createField12_0($$parsedSource["logs"]);
+            $$parsedSource["logs"] = $$createField13_0($$parsedSource["logs"]);
         }
         if ("sites" in $$parsedSource) {
-            $$parsedSource["sites"] = $$createField13_0($$parsedSource["sites"]);
+            $$parsedSource["sites"] = $$createField14_0($$parsedSource["sites"]);
         }
         return new DashboardState(/** @type {Partial<DashboardState>} */($$parsedSource));
     }
@@ -510,6 +517,7 @@ export class SiteConfig {
         }
         if (!("vpn_mode" in $$source)) {
             /**
+             * direct | auto | profile | server
              * @member
              * @type {string}
              */
@@ -521,6 +529,27 @@ export class SiteConfig {
              * @type {string}
              */
             this["vpn_profile_id"] = "";
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["server_url"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["site_tag"] = undefined;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["api_key"] = undefined;
         }
         if (/** @type {any} */(false)) {
             /**
@@ -613,6 +642,13 @@ export class SiteGroupView {
              */
             this["use_vpn"] = false;
         }
+        if (!("updated_unix" in $$source)) {
+            /**
+             * @member
+             * @type {number}
+             */
+            this["updated_unix"] = 0;
+        }
         if (!("total_count" in $$source)) {
             /**
              * @member
@@ -686,10 +722,10 @@ export class SiteGroupView {
      * @returns {SiteGroupView}
      */
     static createFrom($$source = {}) {
-        const $$createField15_0 = $$createType7;
+        const $$createField16_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("miners" in $$parsedSource) {
-            $$parsedSource["miners"] = $$createField15_0($$parsedSource["miners"]);
+            $$parsedSource["miners"] = $$createField16_0($$parsedSource["miners"]);
         }
         return new SiteGroupView(/** @type {Partial<SiteGroupView>} */($$parsedSource));
     }

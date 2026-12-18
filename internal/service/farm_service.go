@@ -121,7 +121,7 @@ func (s *FarmService) emitStateNow() {
 func (s *FarmService) addLog(msg string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	line := fmt.Sprintf("[%s] %s", time.Now().Format("15:04:05"), msg)
+	line := fmt.Sprintf("[%s] %s", time.Now().UTC().Format("15:04:05"), msg)
 	s.logs = append([]string{line}, s.logs...)
 	if len(s.logs) > 200 {
 		s.logs = s.logs[:200]
@@ -184,6 +184,7 @@ func (s *FarmService) ServiceStartup(ctx context.Context, _ application.ServiceO
 		psEnabled,
 		psCfg,
 	)
+	s.addLog(fmt.Sprintf("Плагинов зарегистрировано: %d", len(s.pluginMgr.ListManifests())))
 
 	go s.backgroundLoop(loopCtx)
 	return nil

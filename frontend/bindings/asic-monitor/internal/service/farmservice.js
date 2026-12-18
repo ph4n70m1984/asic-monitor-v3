@@ -11,6 +11,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Cr
 import * as notify$0 from "../notify/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as plugins$0 from "../plugins/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as scanner$0 from "../scanner/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -154,6 +157,15 @@ export function InspectVPNConfig(raw) {
 }
 
 /**
+ * @returns {$CancellablePromise<plugins$0.Manifest[]>}
+ */
+export function ListPlugins() {
+    return $Call.ByID(4066103613).then(/** @type {($result: any) => any} */(($result) => {
+        return $$createType12($result);
+    }));
+}
+
+/**
  * @param {string} base64Img
  * @returns {$CancellablePromise<$models.ParsedVPNInfo>}
  */
@@ -185,6 +197,15 @@ export function RemoveWorker(siteID, worker) {
  */
 export function RescanSite(siteID) {
     return $Call.ByID(3270673080, siteID);
+}
+
+/**
+ * @param {string} id
+ * @param {{ [_ in string]?: any }} cfg
+ * @returns {$CancellablePromise<void>}
+ */
+export function SavePluginConfig(id, cfg) {
+    return $Call.ByID(2899942455, id, cfg);
 }
 
 /**
@@ -236,6 +257,15 @@ export function SaveVendorCredentials(vc) {
 }
 
 /**
+ * @param {string} id
+ * @param {boolean} enabled
+ * @returns {$CancellablePromise<void>}
+ */
+export function SetPluginEnabled(id, enabled) {
+    return $Call.ByID(4069548055, id, enabled);
+}
+
+/**
  * @param {string} siteID
  * @param {string} action
  * @param {number} delaySec
@@ -280,3 +310,5 @@ const $$createType7 = $models.MonitorThresholds.createFrom;
 const $$createType8 = $models.VPNProfileConfig.createFrom;
 const $$createType9 = $Create.Array($$createType8);
 const $$createType10 = scanner$0.VendorCredentials.createFrom;
+const $$createType11 = plugins$0.Manifest.createFrom;
+const $$createType12 = $Create.Array($$createType11);
