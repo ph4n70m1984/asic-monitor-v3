@@ -206,6 +206,13 @@ export class MinerView {
              */
             this["mac"] = "";
         }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["pool_url"] = undefined;
+        }
         if (!("hashrate_th" in $$source)) {
             /**
              * @member
@@ -321,14 +328,14 @@ export class MinerView {
      * @returns {MinerView}
      */
     static createFrom($$source = {}) {
-        const $$createField12_0 = $$createType4;
-        const $$createField15_0 = $$createType5;
+        const $$createField13_0 = $$createType4;
+        const $$createField16_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("fan_rpms" in $$parsedSource) {
-            $$parsedSource["fan_rpms"] = $$createField12_0($$parsedSource["fan_rpms"]);
+            $$parsedSource["fan_rpms"] = $$createField13_0($$parsedSource["fan_rpms"]);
         }
         if ("board_statuses" in $$parsedSource) {
-            $$parsedSource["board_statuses"] = $$createField15_0($$parsedSource["board_statuses"]);
+            $$parsedSource["board_statuses"] = $$createField16_0($$parsedSource["board_statuses"]);
         }
         return new MinerView(/** @type {Partial<MinerView>} */($$parsedSource));
     }

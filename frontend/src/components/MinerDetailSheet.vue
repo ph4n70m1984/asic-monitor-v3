@@ -16,9 +16,9 @@ const emit = defineEmits<{
   (e: 'remove-worker', siteId: string, worker: string): void
 }>()
 
-const copiedField = ref<'ip' | 'mac' | null>(null)
+const copiedField = ref<'ip' | 'mac' | 'pool' | null>(null)
 
-const copyText = async (text: string, field: 'ip' | 'mac') => {
+const copyText = async (text: string, field: 'ip' | 'mac' | 'pool') => {
   if (!text) return
   try {
     if ((window as any).wails?.setClipboardText) {
@@ -245,7 +245,7 @@ const statusMeta = computed(() => {
           </div>
         </div>
 
-        <!-- Сеть и идентификаторы (копирование IP и MAC) -->
+        <!-- Сеть и идентификаторы (копирование IP, MAC и пула) -->
         <div
           class="p-3.5 rounded-2xl border space-y-2 text-xs"
           :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
@@ -283,6 +283,22 @@ const statusMeta = computed(() => {
           <div v-if="miner.api_version" class="flex items-center justify-between gap-2">
             <span class="opacity-60 font-bold">Версия API / CGMiner</span>
             <span class="font-mono font-bold">{{ miner.api_version }}</span>
+          </div>
+
+          <div v-if="miner.pool_url || miner.stratum_url" class="flex items-center justify-between gap-2">
+            <span class="opacity-60 font-bold shrink-0">Пул (Stratum)</span>
+            <button
+              type="button"
+              @click="copyText(miner.pool_url || miner.stratum_url || '', 'pool')"
+              class="px-2.5 py-1 rounded-lg border font-mono font-bold text-[11px] transition flex items-center gap-1.5 min-w-0"
+              :class="theme === 'light'
+                ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
+                : 'bg-[#18191d] hover:bg-zinc-800 border-zinc-700 text-zinc-200'"
+              :title="miner.pool_url || miner.stratum_url"
+            >
+              <span class="truncate">{{ miner.pool_url || miner.stratum_url }}</span>
+              <span class="text-[10px] text-emerald-500 shrink-0">{{ copiedField === 'pool' ? '✓' : 'Копировать' }}</span>
+            </button>
           </div>
         </div>
 

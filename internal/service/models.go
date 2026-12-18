@@ -45,6 +45,7 @@ type WorkerRecord struct {
 	Make         string `json:"make"`
 	Model        string `json:"model"`
 	Firmware     string `json:"firmware"`
+	PoolURL      string `json:"pool_url,omitempty"`
 	LastSeenUnix int64  `json:"last_seen_unix"`
 }
 
@@ -57,6 +58,7 @@ type MinerView struct {
 	Firmware      string  `json:"firmware"`
 	APIVersion    string  `json:"api_version"`
 	MAC           string  `json:"mac"`
+	PoolURL       string  `json:"pool_url,omitempty"`
 	HashrateTH    float64 `json:"hashrate_th"`
 	MinChipTemp   float64 `json:"min_chip_temp"`
 	MaxChipTemp   float64 `json:"max_chip_temp"`

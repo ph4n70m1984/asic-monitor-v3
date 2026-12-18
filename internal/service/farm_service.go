@@ -177,12 +177,19 @@ func (s *FarmService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	s.mu.RLock()
 	psEnabled := s.pluginStates["power-scheduler"]
 	psCfg := s.pluginConfigs["power-scheduler"]
+	arEnabled := s.pluginStates["auto-reboot"]
+	arCfg := s.pluginConfigs["auto-reboot"]
 	s.mu.RUnlock()
 
 	s.pluginMgr.Register(
 		plugins.NewPowerScheduler(),
 		psEnabled,
 		psCfg,
+	)
+	s.pluginMgr.Register(
+		plugins.NewAutoReboot(),
+		arEnabled,
+		arCfg,
 	)
 	s.addLog(fmt.Sprintf("Плагинов зарегистрировано: %d", len(s.pluginMgr.ListManifests())))
 

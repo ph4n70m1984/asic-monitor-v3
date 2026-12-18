@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"asic-monitor/internal/notify"
+	"asic-monitor/internal/plugins"
 	"asic-monitor/internal/scanner"
 )
 
@@ -254,7 +255,11 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 				}
 
 				prevRec, exists := s.registry[k]
-				if !exists || prevRec.LastIP != item.IP || prevRec.Worker != wName || prevRec.MAC != macNorm || prevRec.Model != item.Model || prevRec.Firmware != item.Firmware {
+				poolURL := item.PoolURL
+				if poolURL == "" {
+					poolURL = prevRec.PoolURL
+				}
+				if !exists || prevRec.LastIP != item.IP || prevRec.Worker != wName || prevRec.MAC != macNorm || prevRec.Model != item.Model || prevRec.Firmware != item.Firmware || prevRec.PoolURL != poolURL {
 					registryDirty = true
 				}
 				s.registry[k] = WorkerRecord{
@@ -266,6 +271,7 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 					Make:         item.Make,
 					Model:        item.Model,
 					Firmware:     item.Firmware,
+					PoolURL:      poolURL,
 					LastSeenUnix: nowUnix,
 				}
 			} else {
@@ -278,6 +284,7 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 						item.Model = prev.Model
 						item.Firmware = prev.Firmware
 						item.MAC = prev.MAC
+						item.PoolURL = prev.PoolURL
 					}
 					s.telemetry[item.IP] = item
 
@@ -424,6 +431,40 @@ func (s *FarmService) pollAllKnown() {
 			}
 		}
 		s.push.Check(alertItems)
+	}
+
+	if s.pluginMgr != nil {
+		nowUnix := time.Now().Unix()
+		for _, sg := range state.Sites {
+			for _, m := range sg.Miners {
+				if !m.Online && m.LastSeenUnix == 0 {
+					continue
+				}
+
+				evType := plugins.EventTelemetryUpdate
+				if !m.Online {
+					evType = plugins.EventMinerOffline
+				}
+
+				s.pluginMgr.Emit(plugins.Event{
+					Type:     evType,
+					SiteID:   sg.ID,
+					SiteName: sg.Name,
+					MinerIP:  m.IP,
+					Worker:   m.Worker,
+					Data: map[string]any{
+						"hashrate_th":         m.HashrateTH,
+						"nominal_hashrate_th": state.Thresholds.MinHashrateTH,
+						"active_boards":       m.ActiveBoards,
+						"expected_boards":     m.TotalBoards,
+						"max_temp_c":          m.MaxChipTemp,
+						"is_mining":           m.IsMining,
+						"online":              m.Online,
+					},
+					UnixTime: nowUnix,
+				})
+			}
+		}
 	}
 
 	s.emitStateNow()

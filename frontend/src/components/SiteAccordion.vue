@@ -26,6 +26,8 @@ export interface MinerView {
   is_hot: boolean
   online: boolean
   last_error?: string
+  pool_url?: string
+  stratum_url?: string
 }
 
 export interface SiteGroupView {
@@ -126,7 +128,8 @@ const filteredMiners = computed(() => {
       m.worker.toLowerCase().includes(q) ||
       (m.make || '').toLowerCase().includes(q) ||
       (m.model || '').toLowerCase().includes(q) ||
-      (m.firmware || '').toLowerCase().includes(q)
+      (m.firmware || '').toLowerCase().includes(q) ||
+      (m.pool_url || m.stratum_url || '').toLowerCase().includes(q)
     )
   }
   return list
@@ -141,6 +144,16 @@ const visibleMiners = computed(() => {
 
 const hiddenCount = computed(() => Math.max(0, filteredMiners.value.length - visibleMiners.value.length))
 const isScanning = computed(() => props.scanProgress?.active && props.scanProgress?.site_id === props.site.id)
+
+const formatPoolHost = (rawUrl?: string): string => {
+  if (!rawUrl) return ''
+  let s = rawUrl.trim()
+  if (!s) return ''
+  s = s.replace(/^[a-zA-Z0-9+.-]+:\/\//, '').split('/')[0].split(':')[0]
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(s)) return s
+  const parts = s.split('.').filter(Boolean)
+  return parts.length >= 2 ? parts.slice(-2).join('.') : s
+}
 
 const cleanModelName = (raw: string): string => {
   let s = raw.trim()
@@ -384,7 +397,7 @@ const getHardwareBadges = (m: MinerView): {
               : (theme === 'light' ? 'hover:bg-slate-50' : 'hover:bg-[#222429]')
         ]"
       >
-        <!-- Иконка + Имя воркера + Бейджи Производителя / Модели / Платы / Ошибки -->
+        <!-- Иконка + Имя воркера + Бейджи Производителя / Модели / Платы / Стратум / Ошибки -->
         <div class="flex items-center gap-2 min-w-0 flex-1">
           <svg
             class="w-4 h-4 shrink-0"
@@ -443,6 +456,24 @@ const getHardwareBadges = (m: MinerView): {
                 title="Не все хешборды активны"
               >
                 {{ m.active_boards }}/{{ m.total_boards }} плат
+              </span>
+            </div>
+
+            <!-- Короткий URL пула (stratum) под воркером -->
+            <div v-if="m.pool_url || m.stratum_url" class="mt-1 flex items-center">
+              <span
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-mono font-bold truncate max-w-[200px]"
+                :class="theme === 'light'
+                  ? 'bg-cyan-50 text-cyan-800 border-cyan-200'
+                  : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'"
+                :title="m.pool_url || m.stratum_url"
+              >
+                <svg class="w-3 h-3 shrink-0 opacity-80" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"/>
+                  <path d="M2 12h20"/>
+                  <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+                </svg>
+                <span class="truncate">{{ formatPoolHost(m.pool_url || m.stratum_url) }}</span>
               </span>
             </div>
 

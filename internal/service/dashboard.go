@@ -125,6 +125,7 @@ func (s *FarmService) GetDashboardState() DashboardState {
 			modelName := rec.Model
 			fwName := rec.Firmware
 			macStr := rec.MAC
+			poolURL := rec.PoolURL
 
 			if isOnline {
 				if t.MinChipTemp != nil {
@@ -159,6 +160,9 @@ func (s *FarmService) GetDashboardState() DashboardState {
 				if t.Firmware != "" {
 					fwName = t.Firmware
 				}
+				if t.PoolURL != "" {
+					poolURL = t.PoolURL
+				}
 			} else if hasTel {
 				lastErrStr = t.LastError
 			}
@@ -175,6 +179,7 @@ func (s *FarmService) GetDashboardState() DashboardState {
 				Firmware:      fwName,
 				APIVersion:    apiVer,
 				MAC:           macStr,
+				PoolURL:       poolURL,
 				HashrateTH:    hashrate,
 				MinChipTemp:   minTempVal,
 				MaxChipTemp:   tempVal,
@@ -262,6 +267,7 @@ func (s *FarmService) GetDashboardState() DashboardState {
 				Make:        t.Make,
 				Firmware:    t.Firmware,
 				MAC:         t.MAC,
+				PoolURL:     t.PoolURL,
 				HashrateTH:  t.HashrateTH,
 				MinChipTemp: minTempVal,
 				MaxChipTemp: tempVal,
