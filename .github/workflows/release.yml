@@ -152,6 +152,8 @@ jobs:
             libnotify-bin fuse libfuse2
 
       - name: Install nfpm
+        env:
+          GOTOOLCHAIN: auto
         run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
 
       - name: Build Frontend
