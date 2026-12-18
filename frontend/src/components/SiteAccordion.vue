@@ -37,6 +37,8 @@ export interface SiteGroupView {
   vpn_connected: boolean
   use_vpn: boolean
   updated_unix?: number
+  is_stale?: boolean
+  stale_reason?: string
   total_count: number
   active_count: number
   alarm_count: number
@@ -85,6 +87,21 @@ const expanded = ref(props.defaultExpanded ?? true)
 const showAllInCompact = ref(false)
 
 const isAgentSite = computed(() => props.site.vpn_label === 'Агент' || (!props.site.use_vpn && !props.site.cidr))
+
+const isStale = computed(() => {
+  if (!isAgentSite.value) return false
+  if (props.site.is_stale) return true
+  if (!props.site.updated_unix || props.site.updated_unix <= 0) return false
+  const diffSec = Math.floor(Date.now() / 1000) - props.site.updated_unix
+  return diffSec > 180
+})
+
+const staleAgeText = computed(() => {
+  if (!props.site.updated_unix || props.site.updated_unix <= 0) {
+    return props.site.stale_reason || 'нет данных'
+  }
+  return formatLastSeen(props.site.updated_unix)
+})
 
 const filteredMiners = computed(() => {
   let list = props.site.miners || []
@@ -189,7 +206,9 @@ const getHardwareBadges = (m: MinerView): {
 <template>
   <section
     class="rounded-2xl border overflow-hidden transition-colors shadow-xs"
-    :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
+    :class="isStale
+      ? (theme === 'light' ? 'bg-white border-amber-300' : 'bg-[#1a1b1e] border-amber-500/40')
+      : (theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800')"
   >
     <!-- Шапка карточки контейнера / площадки -->
     <div
@@ -207,7 +226,9 @@ const getHardwareBadges = (m: MinerView): {
           </span>
           <span
             class="w-2.5 h-2.5 rounded-full shrink-0"
-            :class="site.alarm_count > 0 ? 'bg-red-500' : 'bg-emerald-500'"
+            :class="isStale
+              ? 'bg-amber-500 animate-pulse'
+              : (site.alarm_count > 0 ? 'bg-red-500' : 'bg-emerald-500')"
           />
           <h3 class="font-extrabold text-[16px] truncate" :class="theme === 'light' ? 'text-slate-900' : 'text-zinc-100'">
             {{ site.name }}
@@ -222,14 +243,16 @@ const getHardwareBadges = (m: MinerView): {
           <span
             v-if="isAgentSite"
             class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border"
-            :class="theme === 'light' ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-sky-500/15 text-sky-300 border-sky-500/30'"
+            :class="isStale
+              ? (theme === 'light' ? 'bg-amber-50 text-amber-800 border-amber-300' : 'bg-amber-500/15 text-amber-300 border-amber-500/40')
+              : (theme === 'light' ? 'bg-sky-50 text-sky-700 border-sky-200' : 'bg-sky-500/15 text-sky-300 border-sky-500/30')"
           >
             <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 2L2 7l10 5 10-5-10-5z"/>
               <path d="M2 17l10 5 10-5"/>
               <path d="M2 12l10 5 10-5"/>
             </svg>
-            <span>Агент (API)</span>
+            <span>{{ isStale ? 'Агент (нет связи)' : 'Агент (API)' }}</span>
           </span>
 
           <!-- Бейдж VPN -->
@@ -270,7 +293,9 @@ const getHardwareBadges = (m: MinerView): {
         <div class="text-[13px] font-medium truncate" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
           {{ site.total_count }} ASIC • {{ site.total_ph.toFixed(2) }} PH/s •
           <template v-if="isAgentSite">
-            Агент (API)<span v-if="site.updated_unix" class="font-mono"> • {{ formatLocalTime(site.updated_unix) }}</span>
+            Агент (API)<span v-if="site.updated_unix && site.updated_unix > 0" class="font-mono" :class="isStale ? 'text-amber-500 font-bold' : ''">
+              • {{ formatLocalTime(site.updated_unix) }}<template v-if="isStale"> (устарело: {{ staleAgeText }})</template>
+            </span><span v-else-if="isStale" class="text-amber-500 font-bold"> • {{ staleAgeText }}</span>
           </template>
           <template v-else>{{ site.cidr }}</template>
         </div>
@@ -314,7 +339,10 @@ const getHardwareBadges = (m: MinerView): {
     <div
       v-show="expanded"
       class="border-t divide-y"
-      :class="theme === 'light' ? 'border-slate-100 divide-slate-100' : 'border-zinc-800 divide-zinc-800/80'"
+      :class="[
+        isStale ? 'opacity-60' : '',
+        theme === 'light' ? 'border-slate-100 divide-slate-100' : 'border-zinc-800 divide-zinc-800/80'
+      ]"
     >
       <!-- Панель запуска/остановки для текущей площадки -->
       <div

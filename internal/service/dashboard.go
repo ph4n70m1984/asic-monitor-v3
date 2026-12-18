@@ -1,21 +1,43 @@
 package service
 
 import (
+	"fmt"
 	"sort"
 	"time"
 
 	"asic-monitor/internal/vpn"
 )
 
+const agentStaleThresholdSec int64 = 180 // 3 минуты без свежих данных
+
+func evaluateAgentStaleness(updatedUnix int64, nowUnix int64) (bool, string) {
+	if updatedUnix <= 0 {
+		return true, "нет данных на сервере"
+	}
+	age := nowUnix - updatedUnix
+	if age > agentStaleThresholdSec {
+		return true, fmt.Sprintf("данные устарели (%d мин назад)", age/60)
+	}
+	return false, ""
+}
+
+type pendingStaleAlert struct {
+	siteID  string
+	name    string
+	siteTag string
+	reason  string
+	stale   bool
+}
+
 func (s *FarmService) GetDashboardState() DashboardState {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
 
 	now := time.Now().Local()
+	nowUnix := now.Unix()
 	th := s.thresholds
 	dash := DashboardState{
 		UpdatedAt:   now.Format("15:04:05"),
-		UpdatedUnix: now.Unix(),
+		UpdatedUnix: nowUnix,
 		Thresholds:  th,
 		Logs:        make([]string, 0, len(s.logs)),
 		Sites:       make([]SiteGroupView, 0, len(s.sites)),
@@ -27,6 +49,8 @@ func (s *FarmService) GetDashboardState() DashboardState {
 			dash.ActiveVPNs++
 		}
 	}
+
+	var staleChecks []pendingStaleAlert
 
 	for _, site := range s.sites {
 		if !site.Enabled {
@@ -270,6 +294,19 @@ func (s *FarmService) GetDashboardState() DashboardState {
 
 		group.UpdatedUnix = lastUpdated
 
+		if isAgentMode {
+			stale, reason := evaluateAgentStaleness(group.UpdatedUnix, nowUnix)
+			group.IsStale = stale
+			group.StaleReason = reason
+			staleChecks = append(staleChecks, pendingStaleAlert{
+				siteID:  site.ID,
+				name:    site.Name,
+				siteTag: site.SiteTag,
+				reason:  reason,
+				stale:   stale,
+			})
+		}
+
 		sort.Slice(group.Miners, func(i, j int) bool {
 			if group.Miners[i].Online != group.Miners[j].Online {
 				return !group.Miners[i].Online
@@ -289,5 +326,40 @@ func (s *FarmService) GetDashboardState() DashboardState {
 	if dash.TotalHashTH > 0 {
 		dash.Efficiency = (dash.TotalPowerKW * 1000.0) / dash.TotalHashTH
 	}
+
+	s.mu.RUnlock()
+
+	// Логирование и Push при переходе агентской площадки в состояние устаревания (без спама)
+	for _, chk := range staleChecks {
+		key := "agent_stale::" + chk.siteID
+		if chk.stale {
+			s.mu.Lock()
+			changed := s.lastLoggedPollErr[key] != chk.reason
+			if changed {
+				s.lastLoggedPollErr[key] = chk.reason
+			}
+			s.mu.Unlock()
+
+			if changed {
+				tag := chk.siteTag
+				if tag == "" {
+					tag = chk.name
+				}
+				s.addLog(fmt.Sprintf("Агент %s (%s): %s", chk.name, tag, chk.reason))
+				if s.push != nil && s.push.OnEmit != nil {
+					s.push.OnEmit(
+						fmt.Sprintf("🟠 Агент не отвечает: %s", chk.name),
+						fmt.Sprintf("Площадка %s: %s", tag, chk.reason),
+						"#D97706",
+					)
+				}
+			}
+		} else {
+			s.mu.Lock()
+			delete(s.lastLoggedPollErr, key)
+			s.mu.Unlock()
+		}
+	}
+
 	return dash
 }

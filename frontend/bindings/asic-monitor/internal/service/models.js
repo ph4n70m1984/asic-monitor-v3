@@ -649,6 +649,20 @@ export class SiteGroupView {
              */
             this["updated_unix"] = 0;
         }
+        if (!("is_stale" in $$source)) {
+            /**
+             * @member
+             * @type {boolean}
+             */
+            this["is_stale"] = false;
+        }
+        if (/** @type {any} */(false)) {
+            /**
+             * @member
+             * @type {string | undefined}
+             */
+            this["stale_reason"] = undefined;
+        }
         if (!("total_count" in $$source)) {
             /**
              * @member
@@ -722,10 +736,10 @@ export class SiteGroupView {
      * @returns {SiteGroupView}
      */
     static createFrom($$source = {}) {
-        const $$createField16_0 = $$createType7;
+        const $$createField18_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("miners" in $$parsedSource) {
-            $$parsedSource["miners"] = $$createField16_0($$parsedSource["miners"]);
+            $$parsedSource["miners"] = $$createField18_0($$parsedSource["miners"]);
         }
         return new SiteGroupView(/** @type {Partial<SiteGroupView>} */($$parsedSource));
     }

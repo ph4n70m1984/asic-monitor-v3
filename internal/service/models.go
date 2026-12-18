@@ -83,6 +83,8 @@ type SiteGroupView struct {
 	VPNConnected bool        `json:"vpn_connected"`
 	UseVPN       bool        `json:"use_vpn"`
 	UpdatedUnix  int64       `json:"updated_unix"`
+	IsStale      bool        `json:"is_stale"`
+	StaleReason  string      `json:"stale_reason,omitempty"`
 	TotalCount   int         `json:"total_count"`
 	ActiveCount  int         `json:"active_count"`
 	AlarmCount   int         `json:"alarm_count"`
