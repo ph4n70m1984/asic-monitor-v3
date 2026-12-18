@@ -9,6 +9,11 @@ import (
 	"asic-monitor/internal/scanner"
 )
 
+type PluginsStorage struct {
+	States  map[string]bool           `json:"states"`
+	Configs map[string]map[string]any `json:"configs"`
+}
+
 func resolveAppDataDir() string {
 	base := os.Getenv("WAILS_APP_DATA_DIR")
 
@@ -56,6 +61,16 @@ func (s *FarmService) writeJSONFile(path string, v any) error {
 
 func (s *FarmService) saveRegistryLocked() {
 	_ = s.writeJSONFile(s.registryPath, s.registry)
+}
+
+func (s *FarmService) savePluginsLocked() {
+	if s.pluginsPath == "" {
+		return
+	}
+	_ = s.writeJSONFile(s.pluginsPath, PluginsStorage{
+		States:  s.pluginStates,
+		Configs: s.pluginConfigs,
+	})
 }
 
 func (s *FarmService) loadFromDisk() {
@@ -162,6 +177,20 @@ func (s *FarmService) loadFromDisk() {
 			for _, rec := range loadedReg {
 				if rec.LastIP != "" {
 					s.knownIPs[rec.SiteID] = append(s.knownIPs[rec.SiteID], rec.LastIP)
+				}
+			}
+		}
+	}
+
+	if s.pluginsPath != "" {
+		if rawPl, err := os.ReadFile(s.pluginsPath); err == nil {
+			var loadedPl PluginsStorage
+			if json.Unmarshal(rawPl, &loadedPl) == nil {
+				if loadedPl.States != nil {
+					s.pluginStates = loadedPl.States
+				}
+				if loadedPl.Configs != nil {
+					s.pluginConfigs = loadedPl.Configs
 				}
 			}
 		}

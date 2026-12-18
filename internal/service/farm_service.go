@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"asic-monitor/internal/notify"
+	"asic-monitor/internal/plugins"
 	"asic-monitor/internal/scanner"
 	"asic-monitor/internal/vpn"
 
@@ -43,6 +44,10 @@ type FarmService struct {
 	pollingSettingsPath string
 	vendorCredsPath     string
 	registryPath        string
+	pluginsPath         string
+	pluginStates        map[string]bool
+	pluginConfigs       map[string]map[string]any
+	pluginMgr           *plugins.Manager
 	cancel              context.CancelFunc
 }
 
@@ -93,6 +98,9 @@ func NewFarmService(notifier *notifications.NotificationService) *FarmService {
 		pollingSettingsPath: filepath.Join(appDir, "polling_settings.json"),
 		vendorCredsPath:     filepath.Join(appDir, "vendor_creds.json"),
 		registryPath:        filepath.Join(appDir, "workers_registry.json"),
+		pluginsPath:         filepath.Join(appDir, "plugins.json"),
+		pluginStates:        make(map[string]bool),
+		pluginConfigs:       make(map[string]map[string]any),
 	}
 	svc.addLog("Каталог конфигурации: " + appDir)
 	svc.loadFromDisk()
@@ -152,6 +160,30 @@ func (s *FarmService) ServiceStartup(ctx context.Context, _ application.ServiceO
 
 	loopCtx, cancel := context.WithCancel(ctx)
 	s.cancel = cancel
+
+	// Инициализация и регистрация плагинов
+	s.pluginMgr = plugins.NewManager(
+		loopCtx,
+		&pluginHostAdapter{svc: s},
+		func(states map[string]bool, configs map[string]map[string]any) {
+			s.mu.Lock()
+			s.pluginStates = states
+			s.pluginConfigs = configs
+			s.savePluginsLocked()
+			s.mu.Unlock()
+		},
+	)
+
+	s.mu.RLock()
+	psEnabled := s.pluginStates["power-scheduler"]
+	psCfg := s.pluginConfigs["power-scheduler"]
+	s.mu.RUnlock()
+
+	s.pluginMgr.Register(
+		plugins.NewPowerScheduler(),
+		psEnabled,
+		psCfg,
+	)
 
 	go s.backgroundLoop(loopCtx)
 	return nil
