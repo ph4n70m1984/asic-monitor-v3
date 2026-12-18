@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=ASIC Monitor
+Comment=Мониторинг и управление ASIC-майнерами
+Exec=/usr/bin/asic-monitor
+Icon=asic-monitor
+Terminal=false
+Type=Application
+Categories=Network;System;Utility;

@@ -174,6 +174,8 @@ func (s *FarmService) ServiceStartup(ctx context.Context, _ application.ServiceO
 				"color": hexColor,
 			})
 		}
+		// Нативный десктопный пуш для Linux (на Android/Windows/macOS игнорируется)
+		_ = notify.SendDesktopNotification(title, body, hexColor)
 	}
 
 	if err := s.applyNetworkConfig(); err != nil {

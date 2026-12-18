@@ -167,6 +167,20 @@ const sendNativePush = (payload: any) => {
   const jsonStr = typeof data === 'string' ? data : JSON.stringify(data)
   if ((window as any).wails?.postNotification) {
     ;(window as any).wails.postNotification(jsonStr)
+    return
+  }
+  // Резерв для десктопного WebView / браузера
+  if (typeof Notification !== 'undefined') {
+    const parsed = typeof data === 'string' ? (() => { try { return JSON.parse(data) } catch { return {} } })() : data
+    if (Notification.permission === 'granted') {
+      new Notification(parsed.title || 'ASIC Monitor', { body: parsed.body || '' })
+    } else if (Notification.permission !== 'denied') {
+      Notification.requestPermission().then(perm => {
+        if (perm === 'granted') {
+          new Notification(parsed.title || 'ASIC Monitor', { body: parsed.body || '' })
+        }
+      })
+    }
   }
 }
 

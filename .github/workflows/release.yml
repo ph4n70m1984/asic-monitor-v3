@@ -1,4 +1,4 @@
-name: Build Release (EXE, APK, Agents, Relay)
+name: Build Release (EXE, Linux, APK, Agents, Relay)
 
 on:
   push:
@@ -112,6 +112,140 @@ jobs:
             bin/asic-monitor.exe
             bin/site-agent-windows-amd64.exe
             bin/asic_rs_ffi.dll
+
+  build-linux-desktop:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust (Linux amd64)
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: third_party/asic-rs -> target
+          key: linux-amd64-v2
+
+      - name: Install Linux Desktop & build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config cmake ninja-build curl \
+            libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            libnotify-bin fuse libfuse2
+
+      - name: Install nfpm
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+
+      - name: Build Frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Rust FFI for Linux amd64
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+        working-directory: third_party/asic-rs
+        run: cargo build --release -p asic-rs-ffi
+
+      - name: Build Linux desktop binary & packages (deb, rpm, AppImage)
+        shell: bash
+        run: |
+          set -euo pipefail
+          RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${RAW_TAG#v}"
+          APP_NAME="asic-monitor"
+          BIN_DIR="build/bin"
+          OUT_DIR="build/packages"
+          APPDIR="build/AppDir"
+
+          mkdir -p "$BIN_DIR" "$OUT_DIR"
+
+          CGO_FLAGS=""
+          RUST_SO="third_party/asic-rs/target/release/libasic_rs_ffi.so"
+          if [ -f "$RUST_SO" ]; then
+            CGO_FLAGS="-L$PWD/third_party/asic-rs/target/release -lasic_rs_ffi -Wl,-rpath,\$ORIGIN -lm -ldl -lpthread"
+            cp "$RUST_SO" "${BIN_DIR}/libasic_rs_ffi.so"
+          fi
+
+          CGO_ENABLED=1 GOOS=linux GOARCH=amd64 \
+            CGO_LDFLAGS="$CGO_FLAGS" \
+            go build -trimpath -tags "production" \
+            -ldflags="-s -w -X asic-monitor/internal/service.AppVersion=${VERSION}" \
+            -o "${BIN_DIR}/${APP_NAME}" .
+
+          cp "${BIN_DIR}/${APP_NAME}" "${OUT_DIR}/${APP_NAME}_${VERSION}_linux_amd64"
+
+          # .deb & .rpm via nfpm
+          if [ -f "build/linux/nfpm.yaml" ]; then
+            VERSION="$VERSION" nfpm pkg -f build/linux/nfpm.yaml -p deb -t "${OUT_DIR}/${APP_NAME}_${VERSION}_amd64.deb"
+            VERSION="$VERSION" nfpm pkg -f build/linux/nfpm.yaml -p rpm -t "${OUT_DIR}/${APP_NAME}_${VERSION}_x86_64.rpm"
+          else
+            echo "WARNING: build/linux/nfpm.yaml not found, skipping .deb/.rpm"
+          fi
+
+          # .AppImage
+          rm -rf "$APPDIR"
+          mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/lib" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
+          cp "${BIN_DIR}/${APP_NAME}" "${APPDIR}/usr/bin/${APP_NAME}"
+          if [ -f "${BIN_DIR}/libasic_rs_ffi.so" ]; then
+            cp "${BIN_DIR}/libasic_rs_ffi.so" "${APPDIR}/usr/bin/libasic_rs_ffi.so"
+            cp "${BIN_DIR}/libasic_rs_ffi.so" "${APPDIR}/usr/lib/libasic_rs_ffi.so"
+          fi
+          if [ -f "build/linux/asic-monitor.desktop" ]; then
+            cp build/linux/asic-monitor.desktop "${APPDIR}/asic-monitor.desktop"
+            cp build/linux/asic-monitor.desktop "${APPDIR}/usr/share/applications/asic-monitor.desktop"
+          fi
+          if [ -f "build/appicon.png" ]; then
+            cp build/appicon.png "${APPDIR}/asic-monitor.png"
+            cp build/appicon.png "${APPDIR}/usr/share/icons/hicolor/256x256/apps/asic-monitor.png"
+          fi
+
+          cat > "${APPDIR}/AppRun" <<'EOF'
+          #!/usr/bin/env bash
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
+          exec "${HERE}/usr/bin/asic-monitor" "$@"
+          EOF
+          chmod +x "${APPDIR}/AppRun"
+
+          APPIMAGETOOL="/tmp/appimagetool-x86_64.AppImage"
+          curl -fsSL -o "$APPIMAGETOOL" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+          chmod +x "$APPIMAGETOOL"
+
+          ARCH=x86_64 "$APPIMAGETOOL" --appimage-extract-and-run \
+            "$APPDIR" "${OUT_DIR}/${APP_NAME}_${VERSION}_x86_64.AppImage"
+
+          ls -lh "$OUT_DIR"
+
+      - name: Upload Linux desktop artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: linux-desktop
+          path: |
+            build/packages/asic-monitor_*_linux_amd64
+            build/packages/asic-monitor_*_amd64.deb
+            build/packages/asic-monitor_*_x86_64.rpm
+            build/packages/asic-monitor_*_x86_64.AppImage
+            build/bin/libasic_rs_ffi.so
 
   build-android-apk:
     runs-on: ubuntu-latest
@@ -471,6 +605,7 @@ jobs:
   publish-release:
     needs:
       - build-windows-exe
+      - build-linux-desktop
       - build-android-apk
       - build-agent-linux-amd64
       - build-agent-openwrt-arm64
@@ -491,6 +626,11 @@ jobs:
             release_assets/windows-exe/asic-monitor.exe
             release_assets/windows-exe/site-agent-windows-amd64.exe
             release_assets/windows-exe/asic_rs_ffi.dll
+            release_assets/linux-desktop/asic-monitor_*_linux_amd64
+            release_assets/linux-desktop/asic-monitor_*_amd64.deb
+            release_assets/linux-desktop/asic-monitor_*_x86_64.rpm
+            release_assets/linux-desktop/asic-monitor_*_x86_64.AppImage
+            release_assets/linux-desktop/libasic_rs_ffi.so
             release_assets/android-apk/asic-monitor-android-arm64-signed.apk
             release_assets/agent-linux-amd64/site-agent-linux-amd64
             release_assets/agent-openwrt-arm64/site-agent-linux-arm64
