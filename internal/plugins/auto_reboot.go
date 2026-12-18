@@ -34,7 +34,7 @@ func (p *AutoRebootPlugin) Manifest() Manifest {
 	return Manifest{
 		ID:          "auto-reboot",
 		Name:        "Авто-перезапуск и защита от перегрева",
-		Version:     "1.0.0",
+		Version:     "1.0.1",
 		Description: "Перезапуск или пауза асиков по просадке хешрейта, платам и температуре с лимитом попыток",
 		Fields: []FieldSchema{
 			{
@@ -58,11 +58,11 @@ func (p *AutoRebootPlugin) Manifest() Manifest {
 				Help:    "0 — отключить контроль по хешрейту",
 			},
 			{
-				Key:     "min_board_ratio_pct",
-				Label:   "Мин. доля активных плат (%)",
+				Key:     "min_active_boards",
+				Label:   "Мин. количество активных плат",
 				Type:    "number",
-				Default: 66.7,
-				Help:    "66.7% = 2 из 3 плат. 0 — отключить",
+				Default: 2,
+				Help:    "Например: 1, 2, 3 или 4. 0 — отключить контроль по платам",
 			},
 			{
 				Key:     "low_hash_action",
@@ -171,7 +171,7 @@ func (p *AutoRebootPlugin) OnEvent(ctx context.Context, ev Event) error {
 
 	ignoreMissing := asBool(cfg["ignore_missing_board"], true)
 	minHashPct := asFloat(cfg["min_hashrate_pct"], 80)
-	minBoardPct := asFloat(cfg["min_board_ratio_pct"], 66.7)
+	minActiveBoards := int(asFloat(cfg["min_active_boards"], 2))
 	lowHashAction := asString(cfg["low_hash_action"], "restart")
 	overheatTemp := asFloat(cfg["overheat_temp_c"], 85)
 	overheatAction := asString(cfg["overheat_action"], "pause")
@@ -226,12 +226,9 @@ func (p *AutoRebootPlugin) OnEvent(ctx context.Context, ev Event) error {
 	} else if ev.Type == EventMinerOffline {
 		action = lowHashAction
 		reason = "асик оффлайн"
-	} else if minBoardPct > 0 && expectedBoards > 0 {
-		pct := float64(activeBoards) / float64(expectedBoards) * 100
-		if pct < minBoardPct {
-			action = lowHashAction
-			reason = fmt.Sprintf("активные платы %.0f%% < %.0f%%", pct, minBoardPct)
-		}
+	} else if minActiveBoards > 0 && expectedBoards > 0 && activeBoards < minActiveBoards {
+		action = lowHashAction
+		reason = fmt.Sprintf("активных плат %d < %d (из %d)", activeBoards, minActiveBoards, expectedBoards)
 	}
 
 	if reason == "" && minHashPct > 0 && nominal > 0 {
