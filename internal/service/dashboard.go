@@ -3,12 +3,18 @@ package service
 import (
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"asic-monitor/internal/vpn"
 )
 
 const agentStaleThresholdSec int64 = 180 // 3 минуты без свежих данных
+
+var (
+	agentStalePushMu sync.Mutex
+	agentStalePushAt = make(map[string]int64)
+)
 
 func evaluateAgentStaleness(updatedUnix int64, nowUnix int64) (bool, string) {
 	if updatedUnix <= 0 {
@@ -35,6 +41,8 @@ func (s *FarmService) GetDashboardState() DashboardState {
 	now := time.Now().Local()
 	nowUnix := now.Unix()
 	th := s.thresholds
+	ps := s.pushSettings
+
 	dash := DashboardState{
 		UpdatedAt:   now.Format("15:04:05"),
 		UpdatedUnix: nowUnix,
@@ -329,35 +337,62 @@ func (s *FarmService) GetDashboardState() DashboardState {
 
 	s.mu.RUnlock()
 
-	// Логирование и Push при переходе агентской площадки в состояние устаревания (без спама)
+	cooldownSec := int64(ps.CooldownMins) * 60
+	if cooldownSec <= 0 {
+		cooldownSec = 1800 // 30 минут по умолчанию
+	}
+
+	// Логирование и Push с учётом CooldownMins и без спама при смене цифр "(X мин назад)"
 	for _, chk := range staleChecks {
 		key := "agent_stale::" + chk.siteID
 		if chk.stale {
+			stateKey := "stale"
+			if chk.reason == "нет данных на сервере" {
+				stateKey = "no_data"
+			}
+
 			s.mu.Lock()
-			changed := s.lastLoggedPollErr[key] != chk.reason
-			if changed {
-				s.lastLoggedPollErr[key] = chk.reason
+			loggedChanged := s.lastLoggedPollErr[key] != stateKey
+			if loggedChanged {
+				s.lastLoggedPollErr[key] = stateKey
 			}
 			s.mu.Unlock()
 
-			if changed {
-				tag := chk.siteTag
-				if tag == "" {
-					tag = chk.name
-				}
+			tag := chk.siteTag
+			if tag == "" {
+				tag = chk.name
+			}
+			if loggedChanged {
 				s.addLog(fmt.Sprintf("Агент %s (%s): %s", chk.name, tag, chk.reason))
-				if s.push != nil && s.push.OnEmit != nil {
-					s.push.OnEmit(
-						fmt.Sprintf("🟠 Агент не отвечает: %s", chk.name),
-						fmt.Sprintf("Площадка %s: %s", tag, chk.reason),
-						"#D97706",
-					)
-				}
+			}
+
+			if !ps.Enabled || s.push == nil || s.push.OnEmit == nil {
+				continue
+			}
+
+			agentStalePushMu.Lock()
+			lastPush := agentStalePushAt[chk.siteID]
+			shouldPush := lastPush == 0 || (nowUnix-lastPush) >= cooldownSec
+			if shouldPush {
+				agentStalePushAt[chk.siteID] = nowUnix
+			}
+			agentStalePushMu.Unlock()
+
+			if shouldPush {
+				s.push.OnEmit(
+					fmt.Sprintf("🟠 Агент не отвечает: %s", chk.name),
+					fmt.Sprintf("Площадка %s: %s", tag, chk.reason),
+					"#D97706",
+				)
 			}
 		} else {
 			s.mu.Lock()
 			delete(s.lastLoggedPollErr, key)
 			s.mu.Unlock()
+
+			agentStalePushMu.Lock()
+			delete(agentStalePushAt, chk.siteID)
+			agentStalePushMu.Unlock()
 		}
 	}
 

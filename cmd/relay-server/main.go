@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -42,6 +43,11 @@ type CommandRequest struct {
 	Action string `json:"action"`
 }
 
+type persistedSiteSnapshot struct {
+	UpdatedUnix int64             `json:"updated_unix"`
+	Miners      []json.RawMessage `json:"miners"`
+}
+
 type siteState struct {
 	updatedUnix int64
 	miners      []json.RawMessage
@@ -49,18 +55,95 @@ type siteState struct {
 }
 
 type RelayServer struct {
-	mu       sync.RWMutex
-	siteKeys map[string]string
-	sites    map[string]*siteState
-	filePath string
-	lastMod  time.Time
+	mu           sync.RWMutex
+	siteKeys     map[string]string
+	sites        map[string]*siteState
+	filePath     string
+	snapshotPath string
+	lastMod      time.Time
 }
 
-func newRelayServer(filePath string, initialKeys map[string]string) *RelayServer {
-	return &RelayServer{
-		siteKeys: initialKeys,
-		sites:    make(map[string]*siteState),
-		filePath: filePath,
+func newRelayServer(filePath, snapshotPath string, initialKeys map[string]string) *RelayServer {
+	s := &RelayServer{
+		siteKeys:     initialKeys,
+		sites:        make(map[string]*siteState),
+		filePath:     filePath,
+		snapshotPath: snapshotPath,
+	}
+	s.loadSnapshots()
+	return s
+}
+
+func (s *RelayServer) loadSnapshots() {
+	if s.snapshotPath == "" {
+		return
+	}
+	data, err := os.ReadFile(s.snapshotPath)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("ошибка чтения снапшотов %s: %v", s.snapshotPath, err)
+		}
+		return
+	}
+	var raw map[string]persistedSiteSnapshot
+	if err := json.Unmarshal(data, &raw); err != nil {
+		log.Printf("ошибка разбора снапшотов %s: %v", s.snapshotPath, err)
+		return
+	}
+
+	s.mu.Lock()
+	for tag, snap := range raw {
+		tag = strings.TrimSpace(tag)
+		if tag == "" {
+			continue
+		}
+		s.sites[tag] = &siteState{
+			updatedUnix: snap.UpdatedUnix,
+			miners:      snap.Miners,
+		}
+	}
+	count := len(s.sites)
+	s.mu.Unlock()
+
+	log.Printf("загружены снапшоты из %s (площадок: %d)", s.snapshotPath, count)
+}
+
+func (s *RelayServer) saveSnapshots() {
+	if s.snapshotPath == "" {
+		return
+	}
+
+	s.mu.RLock()
+	out := make(map[string]persistedSiteSnapshot, len(s.sites))
+	for tag, st := range s.sites {
+		if st.updatedUnix <= 0 && len(st.miners) == 0 {
+			continue
+		}
+		out[tag] = persistedSiteSnapshot{
+			UpdatedUnix: st.updatedUnix,
+			Miners:      st.miners,
+		}
+	}
+	s.mu.RUnlock()
+
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		log.Printf("ошибка сериализации снапшотов: %v", err)
+		return
+	}
+
+	dir := filepath.Dir(s.snapshotPath)
+	if dir != "" && dir != "." {
+		_ = os.MkdirAll(dir, 0o755)
+	}
+
+	tmpPath := s.snapshotPath + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
+		log.Printf("ошибка записи временного файла снапшотов %s: %v", tmpPath, err)
+		return
+	}
+	if err := os.Rename(tmpPath, s.snapshotPath); err != nil {
+		log.Printf("ошибка переименования снапшотов %s -> %s: %v", tmpPath, s.snapshotPath, err)
 	}
 }
 
@@ -122,12 +205,14 @@ func (s *RelayServer) startKeysWatcher(interval time.Duration) {
 func (s *RelayServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	count := len(s.siteKeys)
+	snaps := len(s.sites)
 	s.mu.RUnlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
 		"time":       time.Now().Unix(),
 		"sites_keys": count,
+		"snapshots":  snaps,
 	})
 }
 
@@ -171,6 +256,8 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 	cmds := st.commands
 	st.commands = nil
 	s.mu.Unlock()
+
+	go s.saveSnapshots()
 
 	if cmds == nil {
 		cmds = []PendingCommand{}
@@ -346,7 +433,12 @@ func main() {
 		log.Fatal("задайте RELAY_SITES_FILE (sites.json) или RELAY_SITE_KEYS (TAG1:KEY1,TAG2:KEY2)")
 	}
 
-	srv := newRelayServer(sitesFile, siteKeys)
+	snapshotsFile := strings.TrimSpace(os.Getenv("RELAY_SNAPSHOTS_FILE"))
+	if snapshotsFile == "" {
+		snapshotsFile = "snapshots.json"
+	}
+
+	srv := newRelayServer(sitesFile, snapshotsFile, siteKeys)
 	srv.startKeysWatcher(5 * time.Second)
 
 	mux := http.NewServeMux()
@@ -363,7 +455,7 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	log.Printf("asic-relay-server запущен на %s (площадок: %d, файл: %q)", addr, len(siteKeys), sitesFile)
+	log.Printf("asic-relay-server запущен на %s (площадок: %d, файл ключей: %q, снапшоты: %q)", addr, len(siteKeys), sitesFile, snapshotsFile)
 	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Fatalf("ошибка сервера: %v", err)
 	}
