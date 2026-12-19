@@ -20,8 +20,10 @@ type relaySiteSnapshotResponse struct {
 }
 
 type relayCommandRequest struct {
-	IP     string `json:"ip"`
-	Action string `json:"action"` // pause | resume | restart
+	IP      string      `json:"ip"`
+	Action  string      `json:"action"`            // pause | resume | restart | set_pools
+	Pools   []PoolEntry `json:"pools,omitempty"`   // заполняется для set_pools
+	Restart bool        `json:"restart,omitempty"` // перезагрузка после смены пулов
 }
 
 func (s *FarmService) pollSiteFromRelay(site SiteConfig) {
@@ -149,6 +151,22 @@ func (s *FarmService) pollSiteFromRelay(site SiteConfig) {
 }
 
 func (s *FarmService) sendRelayCommand(site SiteConfig, ip, action string) error {
+	return s.sendRelayPayload(site, relayCommandRequest{
+		IP:     ip,
+		Action: action,
+	}, 10*time.Second)
+}
+
+func (s *FarmService) sendRelayPoolsCommand(site SiteConfig, ip string, pools []PoolEntry, restart bool) error {
+	return s.sendRelayPayload(site, relayCommandRequest{
+		IP:      ip,
+		Action:  "set_pools",
+		Pools:   pools,
+		Restart: restart,
+	}, 15*time.Second)
+}
+
+func (s *FarmService) sendRelayPayload(site SiteConfig, reqBody relayCommandRequest, timeout time.Duration) error {
 	serverURL := strings.TrimRight(strings.TrimSpace(site.ServerURL), "/")
 	siteTag := strings.TrimSpace(site.SiteTag)
 	apiKey := strings.TrimSpace(site.APIKey)
@@ -157,10 +175,7 @@ func (s *FarmService) sendRelayCommand(site SiteConfig, ip, action string) error
 		return fmt.Errorf("не заполнены параметры relay-сервера для площадки %s", site.Name)
 	}
 
-	payload, err := json.Marshal(relayCommandRequest{
-		IP:     ip,
-		Action: action,
-	})
+	payload, err := json.Marshal(reqBody)
 	if err != nil {
 		return err
 	}
@@ -173,7 +188,7 @@ func (s *FarmService) sendRelayCommand(site SiteConfig, ip, action string) error
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-API-Key", apiKey)
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("ошибка отправки команды на relay: %w", err)
@@ -185,6 +200,6 @@ func (s *FarmService) sendRelayCommand(site SiteConfig, ip, action string) error
 		return fmt.Errorf("relay HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
-	s.addLog(fmt.Sprintf("[%s] Команда %s -> %s отправлена через Relay API", site.Name, action, ip))
+	s.addLog(fmt.Sprintf("[%s] Команда %s -> %s отправлена через Relay API", site.Name, reqBody.Action, reqBody.IP))
 	return nil
 }

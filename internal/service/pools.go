@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"asic-monitor/internal/scanner"
 )
 
 // PoolEntry описывает один слот стратум-пула.
@@ -31,11 +33,14 @@ type PoolChangeResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// BatchPoolTargetInfo — минимальные данные о майнере для подстановки шаблона.
+// BatchPoolTargetInfo — минимальные данные о майнере для подстановки шаблона и выбора адаптера.
 type BatchPoolTargetInfo struct {
-	IP     string
-	Worker string
-	MAC    string
+	IP       string
+	SiteID   string
+	Worker   string
+	MAC      string
+	Make     string
+	Firmware string
 }
 
 // ExpandWorkerTemplate разворачивает плейсхолдеры в имени воркера.
@@ -115,8 +120,11 @@ func (s *FarmService) BatchUpdatePools(req BatchPoolRequest) ([]PoolChangeResult
 	s.mu.RLock()
 	for ip, m := range s.telemetry {
 		targets[ip] = BatchPoolTargetInfo{
-			IP:  ip,
-			MAC: m.MAC,
+			IP:       ip,
+			SiteID:   m.SiteID,
+			MAC:      m.MAC,
+			Make:     m.Make,
+			Firmware: m.Firmware,
 		}
 	}
 	for _, rec := range s.registry {
@@ -125,9 +133,16 @@ func (s *FarmService) BatchUpdatePools(req BatchPoolRequest) ([]PoolChangeResult
 		}
 		info := targets[rec.LastIP]
 		info.IP = rec.LastIP
+		info.SiteID = rec.SiteID
 		info.Worker = rec.Worker
 		if info.MAC == "" {
 			info.MAC = rec.MAC
+		}
+		if info.Make == "" {
+			info.Make = rec.Make
+		}
+		if info.Firmware == "" {
+			info.Firmware = rec.Firmware
 		}
 		targets[rec.LastIP] = info
 	}
@@ -141,6 +156,7 @@ func (s *FarmService) BatchUpdatePools(req BatchPoolRequest) ([]PoolChangeResult
 	close(jobs)
 
 	var doneCount int64
+	var okCount int64
 	total := len(req.IPs)
 	var wg sync.WaitGroup
 
@@ -164,7 +180,7 @@ func (s *FarmService) BatchUpdatePools(req BatchPoolRequest) ([]PoolChangeResult
 					}
 				}
 
-				err := s.applyPoolsToMiner(ip, expanded, req.Restart)
+				err := s.applyPoolsToMiner(info, expanded, req.Restart)
 				res := PoolChangeResult{
 					IP:      ip,
 					Worker:  info.Worker,
@@ -172,6 +188,8 @@ func (s *FarmService) BatchUpdatePools(req BatchPoolRequest) ([]PoolChangeResult
 				}
 				if err != nil {
 					res.Error = err.Error()
+				} else {
+					atomic.AddInt64(&okCount, 1)
 				}
 				results[idx] = res
 
@@ -182,16 +200,65 @@ func (s *FarmService) BatchUpdatePools(req BatchPoolRequest) ([]PoolChangeResult
 	}
 
 	wg.Wait()
+	s.addLog(fmt.Sprintf("Массовая смена пулов завершена: %d/%d успешно", okCount, total))
 	s.emitStateForce()
 	return results, nil
 }
 
-// applyPoolsToMiner — точка интеграции с asic-rs-ffi / scanner / site-agent.
-// Замените тело функции на вызов вашего FFI-метода или REST-клиента для нужного вендора.
-func (s *FarmService) applyPoolsToMiner(ip string, pools []PoolEntry, restart bool) error {
-	// TODO: вызвать scanner/FFI setPools(ip, creds, pools) или пробросить команду в site-agent
-	_ = ip
-	_ = pools
-	_ = restart
-	return fmt.Errorf("applyPoolsToMiner: подключите вызов FFI / scanner для IP %s", ip)
+// findSiteForTarget находит конфигурацию площадки для устройства.
+func (s *FarmService) findSiteForTarget(siteID, ip string) (SiteConfig, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	if siteID != "" {
+		for _, st := range s.sites {
+			if st.ID == siteID {
+				return st, true
+			}
+		}
+	}
+	for sID, ips := range s.knownIPs {
+		for _, known := range ips {
+			if known == ip {
+				for _, st := range s.sites {
+					if st.ID == sID {
+						return st, true
+					}
+				}
+			}
+		}
+	}
+	return SiteConfig{}, false
+}
+
+// applyPoolsToMiner маршрутизирует смену пулов либо в site-agent (relay), либо напрямую в scanner/FFI.
+func (s *FarmService) applyPoolsToMiner(info BatchPoolTargetInfo, pools []PoolEntry, restart bool) error {
+	site, hasSite := s.findSiteForTarget(info.SiteID, info.IP)
+
+	// 1. Площадка в режиме «Агент (API)» — отправляем команду на Relay-сервер
+	if hasSite && site.VPNMode == "server" {
+		return s.sendRelayPoolsCommand(site, info.IP, pools, restart)
+	}
+
+	// 2. Прямое подключение / WireGuard VPN — вызываем движок сканера (asic-rs-ffi / WhatsMiner v3)
+	scanPools := make([]scanner.PoolConfig, len(pools))
+	for i, p := range pools {
+		scanPools[i] = scanner.PoolConfig{
+			URL:      p.URL,
+			User:     p.User,
+			Password: p.Password,
+		}
+	}
+
+	if err := s.engine.SetPools(info.IP, site.User, site.Pass, info.Make, info.Firmware, scanPools); err != nil {
+		return err
+	}
+
+	// 3. При необходимости перезагружаем майнер после применения пулов
+	if restart {
+		if err := s.ControlMiner(info.IP, "restart"); err != nil {
+			return fmt.Errorf("пулы обновлены, но ошибка перезагрузки: %w", err)
+		}
+	}
+	return nil
 }
