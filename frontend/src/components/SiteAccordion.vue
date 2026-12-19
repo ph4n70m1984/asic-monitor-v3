@@ -262,118 +262,63 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
       @click="menuOpen = false"
     />
 
-    <!-- Шапка площадки -->
+    <!-- Шапка площадки (строго в одну строчку без переноса) -->
     <div
       @click="expanded = !expanded"
-      class="px-4 py-3 cursor-pointer transition select-none rounded-t-2xl"
-      :class="theme === 'light' ? 'bg-white hover:bg-slate-50/80' : 'bg-[#202226] hover:bg-[#26282d]'"
+      class="px-3.5 py-2.5 cursor-pointer transition select-none rounded-t-2xl flex items-center justify-between gap-2 flex-nowrap"
+      :class="[
+        !expanded ? 'rounded-b-2xl' : '',
+        theme === 'light' ? 'bg-white hover:bg-slate-50/80' : 'bg-[#202226] hover:bg-[#26282d]'
+      ]"
     >
-      <div class="flex items-center justify-between gap-2">
-        <div class="flex items-center gap-2 min-w-0">
-          <span
-            class="text-[11px] transition-transform shrink-0 opacity-60"
-            :class="expanded ? 'rotate-0' : '-rotate-90'"
-          >
-            ▼
-          </span>
-          <span
-            class="w-2.5 h-2.5 rounded-full shrink-0"
-            :class="isStale
-              ? 'bg-amber-500 animate-pulse'
-              : (site.alarm_count > 0 ? 'bg-red-500' : 'bg-emerald-500')"
-          />
-          <h3 class="font-extrabold text-[16px] truncate" :class="theme === 'light' ? 'text-slate-900' : 'text-zinc-100'">
-            {{ site.name }}
-          </h3>
+      <!-- Левая часть: стрелка + точка + название + сводка в одну строку -->
+      <div class="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden whitespace-nowrap">
+        <span
+          class="text-[10px] transition-transform shrink-0 opacity-60"
+          :class="expanded ? 'rotate-0' : '-rotate-90'"
+        >
+          ▼
+        </span>
+        <span
+          class="w-2 h-2 rounded-full shrink-0"
+          :class="isStale
+            ? 'bg-amber-500 animate-pulse'
+            : (site.alarm_count > 0 ? 'bg-red-500' : 'bg-emerald-500')"
+        />
+        <h3 class="font-extrabold text-[15px] shrink-0" :class="theme === 'light' ? 'text-slate-900' : 'text-zinc-100'">
+          {{ site.name }}
+        </h3>
 
-          <span
-            v-if="isAgentSite && isStale"
-            class="px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0"
-            :class="theme === 'light'
-              ? 'bg-amber-50 text-amber-800 border-amber-300'
-              : 'bg-amber-500/15 text-amber-300 border-amber-500/40'"
-          >
-            Нет связи
-          </span>
-          <span
-            v-else-if="site.use_vpn && !site.vpn_connected"
-            class="px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0"
-            :class="theme === 'light'
-              ? 'bg-red-50 text-red-700 border-red-300'
-              : 'bg-red-500/15 text-red-300 border-red-500/30'"
-          >
-            VPN off
-          </span>
-        </div>
+        <span
+          v-if="isAgentSite && isStale"
+          class="px-1.5 py-0.5 rounded-full text-[10px] font-bold border shrink-0"
+          :class="theme === 'light'
+            ? 'bg-amber-50 text-amber-800 border-amber-300'
+            : 'bg-amber-500/15 text-amber-300 border-amber-500/40'"
+        >
+          Нет связи
+        </span>
+        <span
+          v-else-if="site.use_vpn && !site.vpn_connected"
+          class="px-1.5 py-0.5 rounded-full text-[10px] font-bold border shrink-0"
+          :class="theme === 'light'
+            ? 'bg-red-50 text-red-700 border-red-300'
+            : 'bg-red-500/15 text-red-300 border-red-500/30'"
+        >
+          VPN off
+        </span>
 
-        <div class="flex items-center gap-1.5 shrink-0 relative z-30">
-          <button
-            type="button"
-            :disabled="isScanning"
-            @click.stop="emit('rescan-site', site.id)"
-            class="w-8 h-8 rounded-full border flex items-center justify-center transition"
-            :class="theme === 'light'
-              ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
-              : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300'"
-            :title="isAgentSite ? 'Обновить данные с агента' : 'Пересканировать подсеть'"
-          >
-            <svg class="w-3.5 h-3.5" :class="{ 'animate-spin': isScanning }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-              <path d="M21 3v5h-5" />
-            </svg>
-          </button>
-
-          <div v-if="site.total_count > 0" class="relative">
-            <button
-              type="button"
-              @click.stop="menuOpen = !menuOpen"
-              class="w-8 h-8 rounded-full border flex items-center justify-center transition font-bold text-sm"
-              :class="theme === 'light'
-                ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
-                : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300'"
-              title="Действия с площадкой"
-            >
-              ⋯
-            </button>
-
-            <div
-              v-if="menuOpen"
-              @click.stop
-              class="absolute right-0 mt-1.5 w-52 rounded-xl border shadow-xl z-30 py-1 text-xs font-bold"
-              :class="theme === 'light'
-                ? 'bg-white border-slate-200 text-slate-800'
-                : 'bg-[#1f2126] border-zinc-700 text-zinc-100'"
-            >
-              <button
-                type="button"
-                @click="triggerBatchAction('resume')"
-                class="w-full px-3.5 py-2.5 text-left flex items-center gap-2 transition hover:bg-emerald-500/15 text-emerald-500"
-              >
-                <span>▶</span>
-                <span>Запустить все ({{ site.name }})</span>
-              </button>
-              <button
-                type="button"
-                @click="triggerBatchAction('pause')"
-                class="w-full px-3.5 py-2.5 text-left flex items-center gap-2 transition hover:bg-red-500/15 text-red-500"
-              >
-                <span>⏸</span>
-                <span>Остановить все ({{ site.name }})</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Подзаголовок -->
-      <div class="mt-1 flex items-center justify-between gap-2 pl-5">
-        <div class="text-[12px] font-medium truncate" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+        <!-- Сводка в ту же строку с троеточием при нехватке ширины -->
+        <div
+          class="text-[12px] font-medium truncate min-w-0 pl-1"
+          :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'"
+        >
           {{ site.total_count }} ASIC • {{ site.total_ph.toFixed(2) }} PH/s
           <template v-if="commonPoolHost">
             • <span class="font-mono" :class="theme === 'light' ? 'text-cyan-700' : 'text-cyan-300/90'">{{ commonPoolHost }}</span>
           </template>
           <template v-else-if="poolStats.uniqueCount > 1">
-            • <span class="font-bold" :class="theme === 'light' ? 'text-amber-700' : 'text-amber-400'">⚠ разные пулы ({{ poolStats.uniqueCount }})</span>
+            • <span class="font-bold" :class="theme === 'light' ? 'text-amber-700' : 'text-amber-400'">⚠ {{ poolStats.uniqueCount }} пула</span>
           </template>
           <template v-if="isAgentSite && site.updated_unix && site.updated_unix > 0">
             • <span class="font-mono" :class="isStale ? 'text-amber-500 font-bold' : ''">{{ formatLocalTime(site.updated_unix) }}</span>
@@ -381,20 +326,77 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
           </template>
           <template v-else-if="site.cidr"> • {{ site.cidr }}</template>
         </div>
+      </div>
 
-        <div class="flex items-center gap-1.5 shrink-0">
-          <span
-            v-if="site.offline_count > 0"
-            class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-500/15 text-red-400 border border-red-500/25"
+      <!-- Правая часть: бейджи + кнопки действий -->
+      <div class="flex items-center gap-1.5 shrink-0 relative z-30">
+        <span
+          v-if="site.offline_count > 0"
+          class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-red-500/15 text-red-400 border border-red-500/25 whitespace-nowrap"
+        >
+          {{ site.offline_count }} off
+        </span>
+        <span
+          v-if="site.hot_count > 0"
+          class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/25 whitespace-nowrap"
+        >
+          🔥{{ site.hot_count }}
+        </span>
+
+        <button
+          type="button"
+          :disabled="isScanning"
+          @click.stop="emit('rescan-site', site.id)"
+          class="w-7 h-7 rounded-full border flex items-center justify-center transition"
+          :class="theme === 'light'
+            ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
+            : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300'"
+          :title="isAgentSite ? 'Обновить данные с агента' : 'Пересканировать подсеть'"
+        >
+          <svg class="w-3.5 h-3.5" :class="{ 'animate-spin': isScanning }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+            <path d="M21 3v5h-5" />
+          </svg>
+        </button>
+
+        <div v-if="site.total_count > 0" class="relative">
+          <button
+            type="button"
+            @click.stop="menuOpen = !menuOpen"
+            class="w-7 h-7 rounded-full border flex items-center justify-center transition font-bold text-xs"
+            :class="theme === 'light'
+              ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-600'
+              : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-300'"
+            title="Действия с площадкой"
           >
-            {{ site.offline_count }} оффлайн
-          </span>
-          <span
-            v-if="site.hot_count > 0"
-            class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/25"
+            ⋯
+          </button>
+
+          <div
+            v-if="menuOpen"
+            @click.stop
+            class="absolute right-0 mt-1.5 w-52 rounded-xl border shadow-xl z-30 py-1 text-xs font-bold"
+            :class="theme === 'light'
+              ? 'bg-white border-slate-200 text-slate-800'
+              : 'bg-[#1f2126] border-zinc-700 text-zinc-100'"
           >
-            🔥 {{ site.hot_count }}
-          </span>
+            <button
+              type="button"
+              @click="triggerBatchAction('resume')"
+              class="w-full px-3.5 py-2.5 text-left flex items-center gap-2 transition hover:bg-emerald-500/15 text-emerald-500"
+            >
+              <span>▶</span>
+              <span>Запустить все ({{ site.name }})</span>
+            </button>
+            <button
+              type="button"
+              @click="triggerBatchAction('pause')"
+              class="w-full px-3.5 py-2.5 text-left flex items-center gap-2 transition hover:bg-red-500/15 text-red-500"
+            >
+              <span>⏸</span>
+              <span>Остановить все ({{ site.name }})</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
