@@ -33,6 +33,8 @@ type PushResponse struct {
 }
 
 func main() {
+	log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
+
 	serverURL := strings.TrimRight(strings.TrimSpace(os.Getenv("RELAY_URL")), "/")
 	siteTag := strings.TrimSpace(os.Getenv("SITE_TAG"))
 	apiKey := strings.TrimSpace(os.Getenv("API_KEY"))
@@ -99,32 +101,61 @@ func main() {
 					var pr PushResponse
 					if json.Unmarshal(body, &pr) == nil && len(pr.Commands) > 0 {
 						for _, cmd := range pr.Commands {
-							log.Printf("команда от сервера: %s -> %s", cmd.Action, cmd.IP)
-							var makeName, firmware string
+							var (
+								makeName, firmware, apiVer string
+								found                      bool
+								online, isMining           bool
+								hashTH                     float64
+							)
 							for _, m := range miners {
 								if m.IP == cmd.IP {
 									makeName = m.Make
 									firmware = m.Firmware
+									apiVer = m.APIVersion
+									online = m.Online
+									isMining = m.IsMining
+									hashTH = m.HashrateTH
+									found = true
 									break
 								}
 							}
 
 							if cmd.Action == "set_pools" {
+								log.Printf("[cmd] IN id=%s action=set_pools ip=%s restart=%v slots=%d found=%v make=%q fw=%q api=%q",
+									cmd.ID, cmd.IP, cmd.Restart, len(cmd.Pools), found, makeName, firmware, apiVer)
+
+								startAct := time.Now()
 								if err := engine.SetPools(cmd.IP, user, pass, makeName, firmware, cmd.Pools); err != nil {
-									log.Printf("ошибка set_pools (%s): %v", cmd.IP, err)
+									log.Printf("[cmd] FAIL id=%s action=set_pools ip=%s dur=%v err=%v", cmd.ID, cmd.IP, time.Since(startAct), err)
 									continue
 								}
-								log.Printf("пулы обновлены для %s (%d слотов)", cmd.IP, len(cmd.Pools))
+								log.Printf("[cmd] OK id=%s action=set_pools ip=%s slots=%d dur=%v", cmd.ID, cmd.IP, len(cmd.Pools), time.Since(startAct))
+
 								if cmd.Restart {
+									log.Printf("[cmd:restart] START (after set_pools) id=%s ip=%s found=%v online=%v is_mining=%v make=%q fw=%q api=%q user=%q pass_set=%v",
+										cmd.ID, cmd.IP, found, online, isMining, makeName, firmware, apiVer, user, pass != "")
+									startRst := time.Now()
 									if err := engine.ExecuteAction(cmd.IP, user, pass, makeName, firmware, "restart"); err != nil {
-										log.Printf("пулы обновлены, но ошибка restart (%s): %v", cmd.IP, err)
+										log.Printf("[cmd:restart] FAIL (after set_pools) id=%s ip=%s dur=%v err=%v", cmd.ID, cmd.IP, time.Since(startRst), err)
+									} else {
+										log.Printf("[cmd:restart] OK (after set_pools) id=%s ip=%s dur=%v", cmd.ID, cmd.IP, time.Since(startRst))
 									}
 								}
 								continue
 							}
 
+							// Детальное логирование для restart, resume (и pause)
+							tag := "cmd:" + cmd.Action
+							log.Printf("[%s] START id=%s ip=%s found=%v online=%v is_mining=%v hashrate=%.2fTH make=%q fw=%q api=%q user=%q pass_set=%v",
+								tag, cmd.ID, cmd.IP, found, online, isMining, hashTH, makeName, firmware, apiVer, user, pass != "")
+
+							startAct := time.Now()
 							if err := engine.ExecuteAction(cmd.IP, user, pass, makeName, firmware, cmd.Action); err != nil {
-								log.Printf("ошибка команды %s (%s): %v", cmd.Action, cmd.IP, err)
+								log.Printf("[%s] FAIL id=%s ip=%s make=%q fw=%q api=%q dur=%v err=%v",
+									tag, cmd.ID, cmd.IP, makeName, firmware, apiVer, time.Since(startAct), err)
+							} else {
+								log.Printf("[%s] OK id=%s ip=%s make=%q fw=%q api=%q dur=%v",
+									tag, cmd.ID, cmd.IP, makeName, firmware, apiVer, time.Since(startAct))
 							}
 						}
 					}

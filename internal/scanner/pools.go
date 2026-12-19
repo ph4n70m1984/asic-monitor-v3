@@ -30,6 +30,9 @@ func (e *Engine) SetPools(ip, user, pass, makeName, firmware string, pools []Poo
 
 	makeLow := strings.ToLower(makeName)
 	if strings.Contains(makeLow, "whatsminer") || strings.Contains(makeLow, "microbt") {
+		if err := e.setPoolsWhatsminerV2Direct(ip, user, pass, pools); err == nil {
+			return nil
+		}
 		return e.setPoolsWhatsminerV3Direct(ip, user, pass, pools)
 	}
 
@@ -58,10 +61,6 @@ func (e *Engine) trySetPoolsFFI(ip, user, pass, makeName, firmware string, pools
 		}
 
 		_ = miner.SetAuth(pair.User, pair.Pass)
-
-		// В текущей версии asic_go замените вызов на реальный метод записи пулов,
-		// если он экспортирован (например miner.SetPools(...) или miner.ModifyConfig(...)).
-		// Для проверки поддержки API можно сначала прочитать текущие пулы:
 		_, getErr := miner.GetPools()
 
 		e.ffiMu.Lock()
@@ -70,8 +69,8 @@ func (e *Engine) trySetPoolsFFI(ip, user, pass, makeName, firmware string, pools
 
 		if getErr == nil {
 			e.setCachedAuth(ip, pair)
-			// TODO: здесь подставить вызов miner.SetPools / miner.SetConfig для вашей версии asic_go
-			return fmt.Errorf("asic_go: подключите вызов miner.SetPools(...) для %s", ip)
+			// TODO: здесь можно подставить вызов miner.SetPoolsConfig(...) для вашей версии asic_go
+			return fmt.Errorf("asic_go: подключите вызов miner.SetPoolsConfig(...) для %s", ip)
 		}
 		lastErr = getErr
 	}
@@ -82,8 +81,103 @@ func (e *Engine) trySetPoolsFFI(ip, user, pass, makeName, firmware string, pools
 	return fmt.Errorf("не удалось авторизоваться через asic_go на %s", ip)
 }
 
-// setPoolsWhatsminerV3Direct отправляет команду set.miner.pools напрямую на порт 4028
-// по тому же протоколу с солью и AES/SHA256, что и executeWhatsminerV3Direct в control.go.
+// setPoolsWhatsminerV2Direct отправляет команду update_pools по протоколу WhatsMiner v2 API (AES-256-ECB + md5_crypt).
+func (e *Engine) setPoolsWhatsminerV2Direct(ip, user, password string, pools []PoolConfig) error {
+	tTime, salt, newsalt, err := e.getMinerTokenV2(ip)
+	if err != nil {
+		return err
+	}
+
+	getSlot := func(idx int) (url, worker, passwd string) {
+		if idx < len(pools) {
+			url = strings.TrimSpace(pools[idx].URL)
+			worker = strings.TrimSpace(pools[idx].User)
+			passwd = strings.TrimSpace(pools[idx].Password)
+			if passwd == "" {
+				passwd = "x"
+			}
+		}
+		return
+	}
+
+	p1, w1, pw1 := getSlot(0)
+	p2, w2, pw2 := getSlot(1)
+	p3, w3, pw3 := getSlot(2)
+
+	vc := e.GetVendorCredentials()
+	var passwords []string
+	seenPass := make(map[string]bool)
+	for _, p := range []string{password, vc.Whatsminer.Pass, "admin", "super"} {
+		if p != "" && !seenPass[p] {
+			seenPass[p] = true
+			passwords = append(passwords, p)
+		}
+	}
+
+	var lastErr error
+	for _, pwd := range passwords {
+		keyStr := md5CryptHash(pwd, salt)
+		aesKey := sha256.Sum256([]byte(keyStr))
+		sign := md5CryptHash(keyStr+tTime, newsalt)
+
+		inner := map[string]any{
+			"cmd":     "update_pools",
+			"token":   sign,
+			"pool1":   p1,
+			"worker1": w1,
+			"passwd1": pw1,
+			"pool2":   p2,
+			"worker2": w2,
+			"passwd2": pw2,
+			"pool3":   p3,
+			"worker3": w3,
+			"passwd3": pw3,
+		}
+		innerJSON, err := json.Marshal(inner)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		encBytes, err := aesEncryptPKCS7(innerJSON, aesKey[:])
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		payload := map[string]any{
+			"enc":  1,
+			"data": base64.StdEncoding.EncodeToString(encBytes),
+		}
+
+		resp, _, err := e.sendSingleTCP(ip, payload)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+
+		if encResp, ok := resp["enc"].(string); ok && encResp != "" {
+			if raw, err := base64.StdEncoding.DecodeString(encResp); err == nil {
+				if plain, err := aesDecryptPKCS7(raw, aesKey[:]); err == nil {
+					_ = json.Unmarshal(plain, &resp)
+				}
+			}
+		}
+
+		status, _ := resp["STATUS"].(string)
+		if status == "S" {
+			e.setCachedAuth(ip, CredPair{User: user, Pass: pwd})
+			return nil
+		}
+		lastErr = fmt.Errorf("ответ v2 update_pools: %v", resp["Msg"])
+	}
+
+	if lastErr != nil {
+		return lastErr
+	}
+	return fmt.Errorf("все пароли отклонены WhatsMiner v2 update_pools (%s)", ip)
+}
+
+// setPoolsWhatsminerV3Direct отправляет команду set.miner.pools напрямую на порт 4028.
 func (e *Engine) setPoolsWhatsminerV3Direct(ip, user, password string, pools []PoolConfig) error {
 	salt, err := e.getMinerSalt(ip)
 	if err != nil {
@@ -98,7 +192,6 @@ func (e *Engine) setPoolsWhatsminerV3Direct(ip, user, password string, pools []P
 		password = vc.Whatsminer.Pass
 	}
 
-	// Формируем массив слотов в формате WhatsMiner v3 API
 	poolPayload := make([]map[string]string, 0, len(pools))
 	for _, p := range pools {
 		pass := p.Password

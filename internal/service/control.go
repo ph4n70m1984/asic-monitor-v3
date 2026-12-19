@@ -54,10 +54,18 @@ func (s *FarmService) RemoveWorker(siteID, worker string) {
 	s.emitStateNow()
 }
 
+// executeMinerAction маршрутизирует команду либо в Relay API (site-agent), либо напрямую в scanner.
+func (s *FarmService) executeMinerAction(ip, action string) error {
+	site, hasSite, user, pass, makeName, fw := s.findMinerContext(ip)
+	if hasSite && site.VPNMode == "server" {
+		return s.sendRelayCommand(site, ip, action)
+	}
+	return s.engine.ExecuteAction(ip, user, pass, makeName, fw, action)
+}
+
 func (s *FarmService) ControlMiner(ip string, action string) error {
-	user, pass, makeName, fw := s.findMinerContext(ip)
 	s.addLog(fmt.Sprintf("Команда %s -> %s", action, ip))
-	if err := s.engine.ExecuteAction(ip, user, pass, makeName, fw, action); err != nil {
+	if err := s.executeMinerAction(ip, action); err != nil {
 		s.addLog(fmt.Sprintf("Ошибка %s (%s): %v", action, ip, err))
 		return err
 	}
@@ -76,8 +84,9 @@ func (s *FarmService) BatchActionByIPs(ips []string, action string, delaySec int
 		total := len(ips)
 		s.addLog(fmt.Sprintf("Пакетная команда %s для %d выбранных ASIC", action, total))
 		for i, ip := range ips {
-			user, pass, makeName, fw := s.findMinerContext(ip)
-			_ = s.engine.ExecuteAction(ip, user, pass, makeName, fw, action)
+			if err := s.executeMinerAction(ip, action); err != nil {
+				s.addLog(fmt.Sprintf("Ошибка %s (%s): %v", action, ip, err))
+			}
 
 			if s.app != nil {
 				s.app.Event.Emit("farm:batch_progress", map[string]any{
@@ -123,8 +132,9 @@ func (s *FarmService) SmoothBatchAction(siteID string, action string, delaySec i
 		total := len(targets)
 		s.addLog(fmt.Sprintf("Групповая операция %s: %d устройств (шаг %dс)", action, total, delaySec))
 		for i, m := range targets {
-			user, pass, makeName, fw := s.findMinerContext(m.IP)
-			_ = s.engine.ExecuteAction(m.IP, user, pass, makeName, fw, action)
+			if err := s.executeMinerAction(m.IP, action); err != nil {
+				s.addLog(fmt.Sprintf("Ошибка %s (%s): %v", action, m.Worker, err))
+			}
 
 			if s.app != nil {
 				s.app.Event.Emit("farm:batch_progress", map[string]any{
@@ -143,7 +153,7 @@ func (s *FarmService) SmoothBatchAction(siteID string, action string, delaySec i
 	}()
 }
 
-func (s *FarmService) findMinerContext(ip string) (user, pass, makeName, firmware string) {
+func (s *FarmService) findMinerContext(ip string) (site SiteConfig, hasSite bool, user, pass, makeName, firmware string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if t, ok := s.telemetry[ip]; ok {
@@ -151,7 +161,7 @@ func (s *FarmService) findMinerContext(ip string) (user, pass, makeName, firmwar
 		firmware = t.Firmware
 		for _, st := range s.sites {
 			if st.ID == t.SiteID {
-				return st.User, st.Pass, makeName, firmware
+				return st, true, st.User, st.Pass, makeName, firmware
 			}
 		}
 	}
@@ -161,10 +171,10 @@ func (s *FarmService) findMinerContext(ip string) (user, pass, makeName, firmwar
 			firmware = rec.Firmware
 			for _, st := range s.sites {
 				if st.ID == rec.SiteID {
-					return st.User, st.Pass, makeName, firmware
+					return st, true, st.User, st.Pass, makeName, firmware
 				}
 			}
 		}
 	}
-	return "", "", makeName, firmware
+	return SiteConfig{}, false, "", "", makeName, firmware
 }

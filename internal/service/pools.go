@@ -180,7 +180,7 @@ func (s *FarmService) BatchUpdatePools(req BatchPoolRequest) ([]PoolChangeResult
 					}
 				}
 
-				err := s.applyPoolsToMiner(info, expanded, req.Restart)
+				err := s.applyPoolsToMiner(ip, expanded, req.Restart)
 				res := PoolChangeResult{
 					IP:      ip,
 					Worker:  info.Worker,
@@ -205,58 +205,27 @@ func (s *FarmService) BatchUpdatePools(req BatchPoolRequest) ([]PoolChangeResult
 	return results, nil
 }
 
-// findSiteForTarget находит конфигурацию площадки для устройства.
-func (s *FarmService) findSiteForTarget(siteID, ip string) (SiteConfig, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-
-	if siteID != "" {
-		for _, st := range s.sites {
-			if st.ID == siteID {
-				return st, true
-			}
-		}
-	}
-	for sID, ips := range s.knownIPs {
-		for _, known := range ips {
-			if known == ip {
-				for _, st := range s.sites {
-					if st.ID == sID {
-						return st, true
-					}
-				}
-			}
-		}
-	}
-	return SiteConfig{}, false
-}
-
-// applyPoolsToMiner маршрутизирует смену пулов либо в site-agent (relay), либо напрямую в scanner/FFI.
-func (s *FarmService) applyPoolsToMiner(info BatchPoolTargetInfo, pools []PoolEntry, restart bool) error {
-	site, hasSite := s.findSiteForTarget(info.SiteID, info.IP)
-
-	// 1. Площадка в режиме «Агент (API)» — отправляем команду на Relay-сервер
+func (s *FarmService) applyPoolsToMiner(ip string, pools []PoolEntry, restart bool) error {
+	site, hasSite, user, pass, makeName, firmware := s.findMinerContext(ip)
 	if hasSite && site.VPNMode == "server" {
-		return s.sendRelayPoolsCommand(site, info.IP, pools, restart)
+		return s.sendRelayPoolsCommand(site, ip, pools, restart)
 	}
 
-	// 2. Прямое подключение / WireGuard VPN — вызываем движок сканера (asic-rs-ffi / WhatsMiner v3)
-	scanPools := make([]scanner.PoolConfig, len(pools))
+	cfgPools := make([]scanner.PoolConfig, len(pools))
 	for i, p := range pools {
-		scanPools[i] = scanner.PoolConfig{
+		cfgPools[i] = scanner.PoolConfig{
 			URL:      p.URL,
 			User:     p.User,
 			Password: p.Password,
 		}
 	}
 
-	if err := s.engine.SetPools(info.IP, site.User, site.Pass, info.Make, info.Firmware, scanPools); err != nil {
+	if err := s.engine.SetPools(ip, user, pass, makeName, firmware, cfgPools); err != nil {
 		return err
 	}
 
-	// 3. При необходимости перезагружаем майнер после применения пулов
 	if restart {
-		if err := s.ControlMiner(info.IP, "restart"); err != nil {
+		if err := s.engine.ExecuteAction(ip, user, pass, makeName, firmware, "restart"); err != nil {
 			return fmt.Errorf("пулы обновлены, но ошибка перезагрузки: %w", err)
 		}
 	}

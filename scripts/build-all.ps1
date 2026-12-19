@@ -108,7 +108,8 @@ if (-not $OnlyApk) {
     $env:GOARCH = "amd64"
     $env:CGO_ENABLED = "1"
 
-    go build -trimpath -tags "production" -ldflags="-s -w -H=windowsgui" -o $ExeOut .
+    # go build -trimpath -tags "production" -ldflags="-s -w -H=windowsgui" -o $ExeOut .
+    go build -trimpath -tags "production" -ldflags="-s -w" -o $ExeOut .
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $ExeOut)) {
         throw "Failed to build $ExeOut"
     }

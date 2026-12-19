@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -117,9 +119,13 @@ func (s *RelayServer) saveSnapshots() {
 	if s.snapshotPath == "" {
 		return
 	}
+	start := time.Now()
+	log.Printf("snap: waiting saveMu...")
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
+	log.Printf("snap: saveMu acquired (waited %v)", time.Since(start))
 
+	lockStart := time.Now()
 	s.mu.RLock()
 	out := make(map[string]persistedSiteSnapshot, len(s.sites))
 	for tag, st := range s.sites {
@@ -132,10 +138,13 @@ func (s *RelayServer) saveSnapshots() {
 		}
 	}
 	s.mu.RUnlock()
+	if d := time.Since(lockStart); d > 50*time.Millisecond {
+		log.Printf("snap: slow RLock hold=%v", d)
+	}
 
 	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
-		log.Printf("ошибка сериализации снапшотов: %v", err)
+		log.Printf("snap: MARSHAL_ERR: %v", err)
 		return
 	}
 
@@ -146,12 +155,14 @@ func (s *RelayServer) saveSnapshots() {
 
 	tmpPath := s.snapshotPath + ".tmp"
 	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		log.Printf("ошибка записи временного файла снапшотов %s: %v", tmpPath, err)
+		log.Printf("snap: WRITE_ERR %s: %v", tmpPath, err)
 		return
 	}
 	if err := os.Rename(tmpPath, s.snapshotPath); err != nil {
-		log.Printf("ошибка переименования снапшотов %s -> %s: %v", tmpPath, s.snapshotPath, err)
+		log.Printf("snap: RENAME_ERR %s -> %s: %v", tmpPath, s.snapshotPath, err)
+		return
 	}
+	log.Printf("snap: OK bytes=%d dur=%v", len(data), time.Since(start))
 }
 
 func (s *RelayServer) isValidKey(siteTag, gotKey string) bool {
@@ -209,6 +220,30 @@ func (s *RelayServer) startKeysWatcher(interval time.Duration) {
 	}()
 }
 
+// Фоновый пульс для диагностики зависаний / утечек горутин
+func (s *RelayServer) startHeartbeat(interval time.Duration) {
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for range ticker.C {
+			lockStart := time.Now()
+			s.mu.RLock()
+			wait := time.Since(lockStart)
+			var parts []string
+			now := time.Now().Unix()
+			for tag, st := range s.sites {
+				age := int64(-1)
+				if st.updatedUnix > 0 {
+					age = now - st.updatedUnix
+				}
+				parts = append(parts, tag+":{miners="+itoa(len(st.miners))+",cmds="+itoa(len(st.commands))+",age="+i64toa(age)+"s}")
+			}
+			s.mu.RUnlock()
+			log.Printf("hb: goroutines=%d rlock_wait=%v sites=[%s]", runtime.NumGoroutine(), wait, strings.Join(parts, " "))
+		}
+	}()
+}
+
 func (s *RelayServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	s.mu.RLock()
 	count := len(s.siteKeys)
@@ -237,7 +272,7 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "failed to read body"})
 		return
 	}
-	log.Printf("push: IN from=%s bytes=%d dur=%v", r.RemoteAddr, len(body), time.Since(start))
+	log.Printf("push: IN from=%s bytes=%d read_dur=%v", r.RemoteAddr, len(body), time.Since(start))
 
 	var payload PushPayload
 	if err := json.Unmarshal(body, &payload); err != nil {
@@ -256,7 +291,9 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 
 	now := time.Now().Unix()
 
+	lockStart := time.Now()
 	s.mu.Lock()
+	lockWait := time.Since(lockStart)
 	st, ok := s.sites[siteTag]
 	if !ok {
 		st = &siteState{}
@@ -269,10 +306,18 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 	st.commands = nil
 	s.mu.Unlock()
 
+	if lockWait > 20*time.Millisecond {
+		log.Printf("push: slow mu.Lock wait=%v site=%s", lockWait, siteTag)
+	}
+
 	go s.saveSnapshots()
 
 	if cmds == nil {
 		cmds = []PendingCommand{}
+	} else {
+		for _, c := range cmds {
+			log.Printf("push: DISPATCH site=%s id=%s action=%s ip=%s restart=%v", siteTag, c.ID, c.Action, c.IP, c.Restart)
+		}
 	}
 
 	log.Printf("push: OK site=%s miners=%d dispatched_cmds=%d dur=%v", siteTag, len(payload.Miners), len(cmds), time.Since(start))
@@ -285,6 +330,7 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 // GET  /api/v1/client/sites/{site_tag}
 // POST /api/v1/client/sites/{site_tag}/command
 func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/client/sites/")
 	path = strings.Trim(path, "/")
 	if path == "" {
@@ -297,13 +343,16 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 	apiKey := strings.TrimSpace(r.Header.Get("X-API-Key"))
 
 	if !s.isValidKey(siteTag, apiKey) {
+		log.Printf("client: UNAUTH from=%s site=%q method=%s path=%s", r.RemoteAddr, siteTag, r.Method, r.URL.Path)
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
 	}
 
 	// GET /api/v1/client/sites/{site_tag}
 	if len(parts) == 1 && r.Method == http.MethodGet {
+		lockStart := time.Now()
 		s.mu.RLock()
+		lockWait := time.Since(lockStart)
 		st, ok := s.sites[siteTag]
 		var resp SiteSnapshotResponse
 		resp.OK = true
@@ -316,14 +365,26 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 		}
 		s.mu.RUnlock()
 
+		log.Printf("client: GET_SITE site=%s miners=%d rlock_wait=%v dur=%v", siteTag, len(resp.Miners), lockWait, time.Since(start))
 		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
 	// POST /api/v1/client/sites/{site_tag}/command
 	if len(parts) == 2 && parts[1] == "command" && r.Method == http.MethodPost {
+		log.Printf("cmd: IN from=%s site=%s content_len=%d", r.RemoteAddr, siteTag, r.ContentLength)
+
+		rawBody, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		if err != nil {
+			log.Printf("cmd: READ_ERR site=%s err=%v", siteTag, err)
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "failed to read body"})
+			return
+		}
+		log.Printf("cmd: BODY site=%s bytes=%d body=%s", siteTag, len(rawBody), strings.TrimSpace(string(rawBody)))
+
 		var req CommandRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
+		if err := json.Unmarshal(rawBody, &req); err != nil {
+			log.Printf("cmd: PARSE_ERR site=%s err=%v", siteTag, err)
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
 			return
 		}
@@ -332,10 +393,12 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 		action := strings.ToLower(strings.TrimSpace(req.Action))
 		validAction := action == "pause" || action == "resume" || action == "restart" || action == "set_pools"
 		if ip == "" || !validAction {
+			log.Printf("cmd: INVALID site=%s ip=%q action=%q", siteTag, ip, action)
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid ip or action (pause|resume|restart|set_pools)"})
 			return
 		}
 		if action == "set_pools" && (len(req.Pools) == 0 || strings.TrimSpace(string(req.Pools)) == "null" || strings.TrimSpace(string(req.Pools)) == "[]") {
+			log.Printf("cmd: EMPTY_POOLS site=%s ip=%q", siteTag, ip)
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "pools array is required for set_pools"})
 			return
 		}
@@ -348,7 +411,9 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 			Restart: req.Restart,
 		}
 
+		lockStart := time.Now()
 		s.mu.Lock()
+		lockWait := time.Since(lockStart)
 		st, ok := s.sites[siteTag]
 		if !ok {
 			st = &siteState{}
@@ -358,17 +423,47 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 			st.commands = st.commands[len(st.commands)-99:]
 		}
 		st.commands = append(st.commands, cmd)
+		qLen := len(st.commands)
 		s.mu.Unlock()
 
-		log.Printf("command queued: site=%s id=%s action=%s ip=%s", siteTag, cmd.ID, cmd.Action, cmd.IP)
+		log.Printf("cmd: QUEUED site=%s id=%s action=%s ip=%s restart=%v queue_len=%d lock_wait=%v dur=%v",
+			siteTag, cmd.ID, cmd.Action, cmd.IP, cmd.Restart, qLen, lockWait, time.Since(start))
+
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":      true,
 			"command": cmd,
 		})
+		log.Printf("cmd: RESP_SENT site=%s id=%s total_dur=%v", siteTag, cmd.ID, time.Since(start))
 		return
 	}
 
 	writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not found"})
+}
+
+// Middleware: логирует каждый запрос, статус и ловит паники
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func withLogging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("PANIC %s %s from=%s: %v\n%s", r.Method, r.URL.Path, r.RemoteAddr, p, string(debug.Stack()))
+				writeJSON(rec, http.StatusInternalServerError, map[string]any{"ok": false, "error": "internal server error"})
+			}
+			log.Printf("http: %s %s from=%s -> %d dur=%v", r.Method, r.URL.Path, r.RemoteAddr, rec.status, time.Since(start))
+		}()
+		next.ServeHTTP(rec, r)
+	})
 }
 
 func loadSiteKeysFromFile(path string) (map[string]string, error) {
@@ -417,6 +512,32 @@ func randomID() string {
 	return hex.EncodeToString(b)
 }
 
+func itoa(v int) string {
+	return i64toa(int64(v))
+}
+
+func i64toa(v int64) string {
+	if v == 0 {
+		return "0"
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	var buf [20]byte
+	i := len(buf)
+	for v > 0 {
+		i--
+		buf[i] = byte('0' + v%10)
+		v /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -424,6 +545,8 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func main() {
+	log.SetFlags(log.Ldate | log.Ltime | log.Lmicroseconds)
+
 	addr := strings.TrimSpace(os.Getenv("RELAY_ADDR"))
 	if addr == "" {
 		addr = ":8090"
@@ -459,6 +582,7 @@ func main() {
 
 	srv := newRelayServer(sitesFile, snapshotsFile, siteKeys)
 	srv.startKeysWatcher(5 * time.Second)
+	srv.startHeartbeat(30 * time.Second)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", srv.handleHealthz)
@@ -467,7 +591,7 @@ func main() {
 
 	httpServer := &http.Server{
 		Addr:              addr,
-		Handler:           mux,
+		Handler:           withLogging(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       20 * time.Second,
 		WriteTimeout:      20 * time.Second,
