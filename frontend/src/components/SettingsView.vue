@@ -105,6 +105,8 @@ const backupJsonText = ref('')
 const backupStatusMsg = ref('')
 const backupErrorMsg = ref('')
 const backupBusy = ref(false)
+const confirmImport = ref(false)
+let confirmImportTimer: ReturnType<typeof setTimeout> | null = null
 const fileInputRef = ref<HTMLInputElement | null>(null)
 
 // Заготовка списка плагинов (если не переданы с бэкенда)
@@ -270,6 +272,7 @@ const handleExportJSON = async () => {
   backupBusy.value = true
   backupErrorMsg.value = ''
   backupStatusMsg.value = ''
+  confirmImport.value = false
   try {
     const raw = await Call.ByName('asic-monitor/internal/service.FarmService.ExportConfigJSON') as string
     backupJsonText.value = raw || ''
@@ -311,6 +314,7 @@ const handleDownloadFile = () => {
 const triggerFilePick = () => {
   backupErrorMsg.value = ''
   backupStatusMsg.value = ''
+  confirmImport.value = false
   backupOpen.value = true
   fileInputRef.value?.click()
 }
@@ -320,7 +324,7 @@ const handleFileSelected = async (ev: Event) => {
   const file = input.files?.[0]
   if (!file) return
   try {
-    backupJsonText.value = await file.text()
+    backupJsonText.value = (await file.text()).replace(/^\uFEFF/, '')
     backupStatusMsg.value = `Загружен файл ${file.name} — проверьте и нажмите «Применить бэкап»`
   } catch {
     backupErrorMsg.value = 'Не удалось прочитать выбранный файл'
@@ -331,13 +335,29 @@ const handleFileSelected = async (ev: Event) => {
 
 const handleImportJSON = async () => {
   if (backupBusy.value) return
-  const trimmed = backupJsonText.value.trim()
+  const trimmed = backupJsonText.value.replace(/^\uFEFF/, '').trim()
   if (!trimmed) {
     backupErrorMsg.value = 'Вставьте JSON или выберите файл бэкапа'
     return
   }
-  if (!confirm('Перезаписать текущие площадки, VPN-профили, пароли и настройки из бэкапа?')) return
 
+  // Безопасное двухэтапное подтверждение вместо блокирующего window.confirm()
+  if (!confirmImport.value) {
+    confirmImport.value = true
+    backupErrorMsg.value = ''
+    backupStatusMsg.value = 'Нажмите кнопку ещё раз для подтверждения перезаписи настроек'
+    if (confirmImportTimer) clearTimeout(confirmImportTimer)
+    confirmImportTimer = setTimeout(() => {
+      confirmImport.value = false
+    }, 5000)
+    return
+  }
+
+  if (confirmImportTimer) {
+    clearTimeout(confirmImportTimer)
+    confirmImportTimer = null
+  }
+  confirmImport.value = false
   backupBusy.value = true
   backupErrorMsg.value = ''
   backupStatusMsg.value = ''
@@ -346,6 +366,7 @@ const handleImportJSON = async () => {
     backupStatusMsg.value = 'Настройки успешно восстановлены из бэкапа'
     emit('config-imported')
   } catch (err: any) {
+    console.error('ImportConfigJSON error:', err)
     backupErrorMsg.value = err?.message || String(err) || 'Ошибка импорта настроек'
   } finally {
     backupBusy.value = false
@@ -1008,9 +1029,12 @@ const handleImportJSON = async () => {
               type="button"
               :disabled="backupBusy || !backupJsonText.trim()"
               @click="handleImportJSON"
-              class="flex-1 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white text-xs font-extrabold transition"
+              class="flex-1 py-2.5 rounded-xl disabled:opacity-40 text-white text-xs font-extrabold transition"
+              :class="confirmImport
+                ? 'bg-amber-600 hover:bg-amber-500'
+                : 'bg-sky-600 hover:bg-sky-500'"
             >
-              Применить бэкап
+              {{ confirmImport ? 'Подтвердить перезапись' : 'Применить бэкап' }}
             </button>
 
             <button
