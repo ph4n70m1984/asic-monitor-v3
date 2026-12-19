@@ -7,6 +7,7 @@ import SiteModal, { SiteConfig } from './components/SiteModal.vue'
 import VPNModal, { VPNProfileConfig } from './components/VPNModal.vue'
 import MinerDetailSheet from './components/MinerDetailSheet.vue'
 import PluginConfigModal, { type PluginManifest } from './components/PluginConfigModal.vue'
+import PoolBatchModal, { type BatchPoolPayload } from './components/PoolBatchModal.vue'
 import SitesView from './components/SitesView.vue'
 import LogsView from './components/LogsView.vue'
 import SettingsView from './components/SettingsView.vue'
@@ -30,6 +31,9 @@ const reconnectingVPN = ref(false)
 // Детальная карточка / шторка майнера
 const inspectedMinerIP = ref<string | null>(null)
 const inspectedMinerSite = ref<string>('')
+
+// Массовая смена пулов
+const poolModalOpen = ref(false)
 
 // Плагины
 const plugins = ref<PluginManifest[]>([])
@@ -119,6 +123,19 @@ const inspectedMiner = computed<MinerView | null>(() => {
     if (found) return found
   }
   return null
+})
+
+// Объекты выбранных майнеров для модалки массовой смены пулов
+const selectedMiners = computed<MinerView[]>(() => {
+  if (selectedIPs.value.length === 0) return []
+  const set = new Set(selectedIPs.value)
+  const list: MinerView[] = []
+  for (const sg of state.value.sites || []) {
+    for (const m of sg.miners) {
+      if (set.has(m.ip)) list.push(m)
+    }
+  }
+  return list
 })
 
 const openMinerDetail = (m: MinerView, siteName?: string) => {
@@ -418,6 +435,17 @@ const runSelectedBatch = async (action: 'resume' | 'pause' | 'restart') => {
   const ips = [...selectedIPs.value]
   selectedIPs.value = []
   await FarmService.BatchActionByIPs(ips, action, 2)
+}
+
+const handleApplyBatchPools = async (payload: BatchPoolPayload) => {
+  poolModalOpen.value = false
+  selectedIPs.value = []
+  try {
+    await Call.ByName('asic-monitor/internal/service.FarmService.BatchUpdatePools', payload)
+    applyState(await FarmService.GetDashboardState())
+  } catch (err) {
+    console.error('BatchUpdatePools error:', err)
+  }
 }
 
 const handleToggleMiner = async (m: MinerView) => {
@@ -830,6 +858,7 @@ const deleteSite = async (id: string) => {
         <button type="button" @click="selectedIPs = []" class="opacity-60 hover:opacity-100 underline">Сброс</button>
       </div>
       <div class="flex items-center gap-1.5">
+        <button @click="poolModalOpen = true" class="px-2.5 py-1.5 rounded-xl bg-cyan-600 text-white text-xs font-extrabold">Пулы</button>
         <button @click="runSelectedBatch('resume')" class="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-extrabold">Старт</button>
         <button @click="runSelectedBatch('pause')" class="px-2.5 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-extrabold">Пауза</button>
         <button @click="runSelectedBatch('restart')" class="px-2.5 py-1.5 rounded-xl bg-sky-600 text-white text-xs font-extrabold">Ребут</button>
@@ -903,6 +932,15 @@ const deleteSite = async (id: string) => {
       @toggle-miner="handleToggleMiner"
       @restart-miner="handleRestartMiner"
       @remove-worker="handleRemoveWorker"
+    />
+
+    <!-- Модалка массовой смены пулов -->
+    <PoolBatchModal
+      v-if="poolModalOpen"
+      :theme="theme"
+      :targets="selectedMiners"
+      @close="poolModalOpen = false"
+      @apply="handleApplyBatchPools"
     />
 
     <!-- Модалка настроек плагина (JSON-схема) -->

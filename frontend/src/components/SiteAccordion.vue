@@ -148,6 +148,10 @@ const visibleMiners = computed(() => {
 const hiddenCount = computed(() => Math.max(0, filteredMiners.value.length - visibleMiners.value.length))
 const isScanning = computed(() => props.scanProgress?.active && props.scanProgress?.site_id === props.site.id)
 
+const allSiteSelected = computed(() =>
+  props.site.miners.length > 0 && props.site.miners.every(m => props.selectedIPs.includes(m.ip))
+)
+
 const formatPoolHost = (rawUrl?: string): string => {
   if (!rawUrl) return ''
   let s = rawUrl.trim()
@@ -271,8 +275,17 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
         theme === 'light' ? 'bg-white hover:bg-slate-50/80' : 'bg-[#202226] hover:bg-[#26282d]'
       ]"
     >
-      <!-- Левая часть: стрелка + точка + название + сводка в одну строку -->
+      <!-- Левая часть: чекбокс + стрелка + точка + название + сводка в одну строку -->
       <div class="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden whitespace-nowrap">
+        <input
+          v-if="site.miners.length > 0"
+          type="checkbox"
+          class="w-3.5 h-3.5 rounded accent-emerald-600 shrink-0 cursor-pointer"
+          :checked="allSiteSelected"
+          @click.stop
+          @change="emit('select-site-all', site.miners.map(m => m.ip))"
+          title="Выбрать все на площадке"
+        />
         <span
           class="text-[10px] transition-transform shrink-0 opacity-60"
           :class="expanded ? 'rotate-0' : '-rotate-90'"
@@ -440,6 +453,7 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
           m.pool_url || m.stratum_url || '',
           m.last_seen_unix,
           isForeignPool(m),
+          selectedIPs.includes(m.ip),
           theme
         ]"
         @click="menuOpen = false; emit('inspect-miner', m)"
@@ -453,6 +467,15 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
               : (theme === 'light' ? 'hover:bg-slate-50' : 'hover:bg-[#222429]')
         ]"
       >
+        <!-- Чекбокс выбора майнера -->
+        <input
+          type="checkbox"
+          class="w-3.5 h-3.5 rounded accent-emerald-600 shrink-0 cursor-pointer"
+          :checked="selectedIPs.includes(m.ip)"
+          @click.stop
+          @change="emit('toggle-select', m.ip)"
+        />
+
         <!-- Левая + средняя часть: воркер и рядом колонка (пул + модель) -->
         <div class="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4">
           <!-- 1. Воркер -->
