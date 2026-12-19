@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import type { MinerView } from './SiteAccordion.vue'
 
 const props = defineProps<{
@@ -7,6 +7,8 @@ const props = defineProps<{
   siteName?: string
   theme: 'dark' | 'light'
   hotTemp?: number
+  canPrev?: boolean
+  canNext?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -14,6 +16,7 @@ const emit = defineEmits<{
   (e: 'toggle-miner', m: MinerView): void
   (e: 'restart-miner', m: MinerView): void
   (e: 'remove-worker', siteId: string, worker: string): void
+  (e: 'nav', delta: -1 | 1): void
 }>()
 
 const copiedField = ref<'ip' | 'mac' | 'pool' | null>(null)
@@ -34,6 +37,22 @@ const copyText = async (text: string, field: 'ip' | 'mac' | 'pool') => {
     console.warn('Не удалось скопировать:', e)
   }
 }
+
+const onKeyDown = (e: KeyboardEvent) => {
+  if (!props.miner) return
+  if (e.key === 'Escape') emit('close')
+  if (e.key === 'ArrowUp' && props.canPrev !== false) {
+    e.preventDefault()
+    emit('nav', -1)
+  }
+  if (e.key === 'ArrowDown' && props.canNext !== false) {
+    e.preventDefault()
+    emit('nav', 1)
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
 
 const formattedUptime = computed(() => {
   const sec = props.miner?.uptime_sec || 0
@@ -90,20 +109,20 @@ const statusMeta = computed(() => {
   <Teleport to="body">
     <div
       v-if="miner"
-      class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs transition-opacity"
+      class="fixed inset-0 z-50 flex items-end lg:items-stretch lg:justify-end bg-black/55 backdrop-blur-xs transition-opacity"
       @click.self="emit('close')"
     >
-      <div
-        class="w-full max-w-lg rounded-t-3xl sm:rounded-3xl border-t sm:border p-5 space-y-4 shadow-2xl max-h-[88vh] overflow-y-auto"
+      <aside
+        class="w-full lg:w-[440px] lg:max-w-[92vw] rounded-t-3xl lg:rounded-none border-t lg:border-t-0 lg:border-l p-5 space-y-4 shadow-2xl max-h-[88vh] lg:max-h-full lg:h-full overflow-y-auto"
         :class="theme === 'light'
           ? 'bg-white border-slate-200 text-slate-900'
           : 'bg-[#18191d] border-zinc-800 text-zinc-100'"
       >
         <!-- Хэндл шторки для мобильного экрана -->
-        <div class="w-10 h-1 rounded-full mx-auto opacity-30 sm:hidden" :class="theme === 'light' ? 'bg-slate-400' : 'bg-zinc-500'" />
+        <div class="w-10 h-1 rounded-full mx-auto opacity-30 lg:hidden" :class="theme === 'light' ? 'bg-slate-400' : 'bg-zinc-500'" />
 
-        <!-- Заголовок: Воркер + Статус + Закрыть -->
-        <div class="flex items-start justify-between gap-3">
+        <!-- Заголовок: Воркер + Статус + ↑ ↓ ✕ -->
+        <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
               <h3 class="font-extrabold text-[18px] tracking-tight truncate">{{ miner.worker }}</h3>
@@ -121,16 +140,43 @@ const statusMeta = computed(() => {
             </div>
           </div>
 
-          <button
-            type="button"
-            @click="emit('close')"
-            class="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-bold shrink-0"
-            :class="theme === 'light'
-              ? 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
-              : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700'"
-          >
-            ✕
-          </button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              :disabled="canPrev === false"
+              @click="emit('nav', -1)"
+              title="Предыдущий (↑)"
+              class="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-bold disabled:opacity-30"
+              :class="theme === 'light'
+                ? 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
+                : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700'"
+            >
+              ↑
+            </button>
+            <button
+              type="button"
+              :disabled="canNext === false"
+              @click="emit('nav', 1)"
+              title="Следующий (↓)"
+              class="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-bold disabled:opacity-30"
+              :class="theme === 'light'
+                ? 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
+                : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700'"
+            >
+              ↓
+            </button>
+            <button
+              type="button"
+              @click="emit('close')"
+              title="Закрыть (Esc)"
+              class="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-bold"
+              :class="theme === 'light'
+                ? 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
+                : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700'"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         <!-- Диагностика ошибки (если оффлайн) -->
@@ -144,54 +190,35 @@ const statusMeta = computed(() => {
           <span class="font-extrabold">Причина:</span> {{ miner.last_error }}
         </div>
 
-        <!-- Ключевые метрики (Хешрейт / Мощность / Эффективность / Аптайм) -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-          <div
-            class="p-3 rounded-2xl border"
-            :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
-          >
+        <!-- Ключевые метрики -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="p-3 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
             <div class="text-[11px] font-bold opacity-60">Хешрейт</div>
             <div class="text-[16px] font-mono font-extrabold mt-0.5 text-emerald-500">
               {{ miner.online ? `${miner.hashrate_th.toFixed(1)} TH/s` : '0.0 TH/s' }}
             </div>
           </div>
 
-          <div
-            class="p-3 rounded-2xl border"
-            :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
-          >
+          <div class="p-3 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
             <div class="text-[11px] font-bold opacity-60">Мощность</div>
             <div class="text-[16px] font-mono font-extrabold mt-0.5">
               {{ miner.online && miner.power_w > 0 ? `${Math.round(miner.power_w)} Вт` : '—' }}
             </div>
           </div>
 
-          <div
-            class="p-3 rounded-2xl border"
-            :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
-          >
+          <div class="p-3 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
             <div class="text-[11px] font-bold opacity-60">Эффективность</div>
-            <div class="text-[15px] font-mono font-extrabold mt-0.5">
-              {{ efficiencyJTH }}
-            </div>
+            <div class="text-[15px] font-mono font-extrabold mt-0.5">{{ efficiencyJTH }}</div>
           </div>
 
-          <div
-            class="p-3 rounded-2xl border"
-            :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
-          >
+          <div class="p-3 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
             <div class="text-[11px] font-bold opacity-60">Аптайм</div>
-            <div class="text-[15px] font-mono font-extrabold mt-0.5">
-              {{ miner.online ? formattedUptime : '—' }}
-            </div>
+            <div class="text-[15px] font-mono font-extrabold mt-0.5">{{ miner.online ? formattedUptime : '—' }}</div>
           </div>
         </div>
 
         <!-- Температура чипов и статус хешборд -->
-        <div
-          class="p-3.5 rounded-2xl border space-y-3"
-          :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
-        >
+        <div class="p-3.5 rounded-2xl border space-y-3" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
           <div class="flex items-center justify-between">
             <span class="text-xs font-extrabold">Температура чипов</span>
             <span
@@ -245,11 +272,8 @@ const statusMeta = computed(() => {
           </div>
         </div>
 
-        <!-- Сеть и идентификаторы (копирование IP, MAC и пула) -->
-        <div
-          class="p-3.5 rounded-2xl border space-y-2 text-xs"
-          :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
-        >
+        <!-- Сеть и идентификаторы -->
+        <div class="p-3.5 rounded-2xl border space-y-2 text-xs" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
           <div class="flex items-center justify-between gap-2">
             <span class="opacity-60 font-bold">IP-адрес</span>
             <button
@@ -335,7 +359,7 @@ const statusMeta = computed(() => {
             ✕ Удалить из реестра мониторинга
           </button>
         </div>
-      </div>
+      </aside>
     </div>
   </Teleport>
 </template>

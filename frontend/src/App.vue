@@ -2,7 +2,8 @@
 import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
 import { Events, Call } from '@wailsio/runtime'
 import { FarmService } from '../bindings/asic-monitor/internal/service'
-import SiteAccordion, { MinerView, ScanProgress } from './components/SiteAccordion.vue'
+import MinerFlatList from './components/MinerFlatList.vue'
+import type { MinerView, ScanProgress } from './components/SiteAccordion.vue'
 import SiteModal, { SiteConfig } from './components/SiteModal.vue'
 import VPNModal, { VPNProfileConfig } from './components/VPNModal.vue'
 import MinerDetailSheet from './components/MinerDetailSheet.vue'
@@ -23,7 +24,7 @@ import type {
 const theme = ref<'dark' | 'light'>((localStorage.getItem('asic_theme') as 'dark' | 'light') || 'light')
 const activeTab = ref<'farm' | 'sites' | 'logs' | 'settings'>('farm')
 const filter = ref<'all' | 'alarm' | 'offline' | 'hot' | 'paused'>('all')
-const density = ref<'normal' | 'compact'>('compact')
+const selectedSiteId = ref<string>('all')
 const searchQuery = ref('')
 const selectedIPs = ref<string[]>([])
 const reconnectingVPN = ref(false)
@@ -115,7 +116,31 @@ let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null
 let periodicUpdateTimer: ReturnType<typeof setInterval> | null = null
 let lastDutySummary = ''
 
-// Живой объект майнера для Bottom Sheet (обновляется при каждом опросе)
+// Выбранная площадка (объект)
+const selectedSite = computed(() =>
+  selectedSiteId.value === 'all'
+    ? null
+    : (state.value.sites || []).find(s => s.id === selectedSiteId.value) || null
+)
+
+// Видимые площадки с учётом выбранной плитки
+const visibleSites = computed(() => {
+  const list = state.value.sites || []
+  if (selectedSiteId.value === 'all') return list
+  return list.filter(s => s.id === selectedSiteId.value)
+})
+
+// Плоский список майнеров для переключения ↑ / ↓ в Drawer
+const flatVisibleMiners = computed<MinerView[]>(() =>
+  visibleSites.value.flatMap(s => s.miners || [])
+)
+
+const inspectedMinerIndex = computed(() => {
+  if (!inspectedMinerIP.value) return -1
+  return flatVisibleMiners.value.findIndex(m => m.ip === inspectedMinerIP.value)
+})
+
+// Живой объект майнера для Drawer / Bottom Sheet (обновляется при каждом опросе)
 const inspectedMiner = computed<MinerView | null>(() => {
   if (!inspectedMinerIP.value) return null
   for (const sg of state.value.sites || []) {
@@ -141,6 +166,17 @@ const selectedMiners = computed<MinerView[]>(() => {
 const openMinerDetail = (m: MinerView, siteName?: string) => {
   inspectedMinerIP.value = m.ip
   inspectedMinerSite.value = siteName || ''
+}
+
+const handleNavMiner = (delta: -1 | 1) => {
+  const list = flatVisibleMiners.value
+  const idx = inspectedMinerIndex.value
+  if (idx === -1 || list.length === 0) return
+  const next = list[(idx + delta + list.length) % list.length]
+  if (!next) return
+  const site = (state.value.sites || []).find(s => s.id === next.site_id)
+  inspectedMinerIP.value = next.ip
+  inspectedMinerSite.value = site?.name || ''
 }
 
 const syncAndroidDutyService = (enabled: boolean) => {
@@ -534,6 +570,9 @@ const deleteSite = async (id: string) => {
   const list = siteConfigs.value.filter(s => s.id !== id)
   await FarmService.SaveSites(list as any)
   siteConfigs.value = list
+  if (selectedSiteId.value === id) {
+    selectedSiteId.value = 'all'
+  }
   applyState(await FarmService.GetDashboardState())
 }
 </script>
@@ -669,6 +708,53 @@ const deleteSite = async (id: string) => {
         <div v-if="batchProgress" class="mt-1.5 text-xs font-mono font-bold text-amber-600">
           Выполнение {{ batchProgress.action }}: {{ batchProgress.current }}/{{ batchProgress.total }} ({{ batchProgress.worker }})
         </div>
+        <div v-if="scanProgress?.active" class="mt-1.5 text-xs font-mono font-bold text-sky-500">
+          Скан {{ scanProgress.site_name }}: {{ scanProgress.percent }}% (найдено {{ scanProgress.found }})
+        </div>
+      </section>
+
+      <!-- Обзор площадок плитками (вместо аккордеона) -->
+      <section v-if="(state.sites || []).length > 1" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <button
+          type="button"
+          @click="selectedSiteId = 'all'"
+          class="p-3 rounded-2xl border text-left transition"
+          :class="selectedSiteId === 'all'
+            ? (theme === 'light' ? 'bg-emerald-50 border-emerald-500 text-slate-900' : 'bg-emerald-500/15 border-emerald-500 text-zinc-100')
+            : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-50' : 'bg-[#1a1b1e] border-zinc-800 hover:bg-zinc-800/70')"
+        >
+          <div class="text-xs font-bold opacity-70">Все площадки</div>
+          <div class="mt-1 font-extrabold text-[15px] font-mono">
+            {{ state.active_count }}/{{ state.total_count }}
+            <span class="text-xs font-semibold opacity-70">• {{ totalPH }} PH/s</span>
+          </div>
+        </button>
+
+        <button
+          v-for="s in (state.sites || [])"
+          :key="s.id"
+          type="button"
+          @click="selectedSiteId = s.id"
+          class="p-3 rounded-2xl border text-left transition"
+          :class="selectedSiteId === s.id
+            ? (theme === 'light' ? 'bg-emerald-50 border-emerald-500 text-slate-900' : 'bg-emerald-500/15 border-emerald-500 text-zinc-100')
+            : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-50' : 'bg-[#1a1b1e] border-zinc-800 hover:bg-zinc-800/70')"
+        >
+          <div class="flex items-center justify-between gap-1.5">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span
+                class="w-2 h-2 rounded-full shrink-0"
+                :class="s.is_stale ? 'bg-amber-500 animate-pulse' : (s.alarm_count > 0 ? 'bg-red-500' : 'bg-emerald-500')"
+              />
+              <span class="text-xs font-extrabold truncate">{{ s.name }}</span>
+            </div>
+            <span v-if="s.offline_count > 0" class="text-[10px] font-bold text-red-400 shrink-0">{{ s.offline_count }} off</span>
+          </div>
+          <div class="mt-1 font-extrabold text-[15px] font-mono">
+            {{ s.active_count }}/{{ s.total_count }}
+            <span class="text-xs font-semibold opacity-70">• {{ s.total_ph.toFixed(2) }} PH/s</span>
+          </div>
+        </button>
       </section>
 
       <!-- Поиск и фильтры -->
@@ -746,6 +832,39 @@ const deleteSite = async (id: string) => {
         </div>
       </section>
 
+      <!-- Быстрые действия по выбранной площадке -->
+      <div
+        v-if="selectedSite"
+        class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs"
+        :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
+      >
+        <span class="font-extrabold truncate">{{ selectedSite.name }}</span>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            @click="handleRescanSite(selectedSite.id)"
+            class="px-2.5 py-1 rounded-lg border font-bold"
+            :class="theme === 'light' ? 'bg-slate-50 border-slate-300' : 'bg-zinc-800 border-zinc-700'"
+          >
+            ↻ Обновить
+          </button>
+          <button
+            type="button"
+            @click="handleSiteBatchAction(selectedSite.id, selectedSite.name, 'resume')"
+            class="px-2.5 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 font-bold"
+          >
+            ▶ Все
+          </button>
+          <button
+            type="button"
+            @click="handleSiteBatchAction(selectedSite.id, selectedSite.name, 'pause')"
+            class="px-2.5 py-1 rounded-lg bg-red-600/20 text-red-400 border border-red-500/30 font-bold"
+          >
+            ⏸ Все
+          </button>
+        </div>
+      </div>
+
       <!-- Пустое состояние -->
       <div
         v-if="!state.sites || state.sites.length === 0"
@@ -770,30 +889,19 @@ const deleteSite = async (id: string) => {
         </div>
       </div>
 
-      <!-- Карточки площадок -->
-      <div class="space-y-3">
-        <SiteAccordion
-          v-for="(site, idx) in (state.sites || [])"
-          :key="site.id"
-          :site="site"
-          :filter="filter"
-          :search-query="searchQuery"
-          :density="density"
-          :theme="theme"
-          :selected-i-ps="selectedIPs"
-          :default-expanded="idx === 0"
-          :scan-progress="scanProgress"
-          :hot-temp="state.thresholds?.hot_temp_c"
-          @toggle-miner="handleToggleMiner"
-          @restart-miner="handleRestartMiner"
-          @rescan-site="handleRescanSite"
-          @site-batch-action="handleSiteBatchAction"
-          @remove-worker="handleRemoveWorker"
-          @toggle-select="toggleSelectIP"
-          @select-site-all="selectSiteAll"
-          @inspect-miner="(m: MinerView) => openMinerDetail(m, site.name)"
-        />
-      </div>
+      <!-- Единый плоский список майнеров (без аккордеона) -->
+      <MinerFlatList
+        v-else
+        :sites="state.sites || []"
+        :selected-site-id="selectedSiteId"
+        :filter="filter"
+        :search-query="searchQuery"
+        :theme="theme"
+        :selected-i-ps="selectedIPs"
+        @toggle-select="toggleSelectIP"
+        @select-all="selectSiteAll"
+        @inspect-miner="(m: MinerView, siteName: string) => openMinerDetail(m, siteName)"
+      />
     </main>
 
     <!-- ВКЛАДКА 2: ПЛОЩАДКИ И VPN -->
@@ -922,13 +1030,16 @@ const deleteSite = async (id: string) => {
       </button>
     </nav>
 
-    <!-- Шторка детальной телеметрии майнера -->
+    <!-- Шторка / Drawer детальной телеметрии майнера -->
     <MinerDetailSheet
       :miner="inspectedMiner"
       :site-name="inspectedMinerSite"
       :theme="theme"
       :hot-temp="state.thresholds?.hot_temp_c"
+      :can-prev="flatVisibleMiners.length > 1"
+      :can-next="flatVisibleMiners.length > 1"
       @close="inspectedMinerIP = null"
+      @nav="handleNavMiner"
       @toggle-miner="handleToggleMiner"
       @restart-miner="handleRestartMiner"
       @remove-worker="handleRemoveWorker"
