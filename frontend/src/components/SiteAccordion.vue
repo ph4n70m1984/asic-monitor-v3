@@ -239,6 +239,55 @@ const getHardwareParts = (m: MinerView): {
   return { brand, model, fw, isVnish }
 }
 
+const getFanStatus = (m: MinerView): {
+  status: 'ok' | 'error' | 'idle' | 'hidden'
+  active: number
+  expected: number
+  tooltip: string
+} => {
+  const rpms = Array.isArray(m.fan_rpms) ? m.fan_rpms : []
+  const modelLow = (m.model || '').toLowerCase()
+  const makeLow = (m.make || '').toLowerCase()
+
+  // Для гидро-моделей вентиляторов может не быть
+  if (modelLow.includes('hydro') && rpms.length === 0) {
+    return { status: 'hidden', active: 0, expected: 0, tooltip: '' }
+  }
+
+  let expected = 4
+  if (
+    makeLow.includes('whatsminer') ||
+    makeLow.includes('microbt') ||
+    modelLow.includes('whatsminer') ||
+    /^m[2356]\d/i.test(m.model || '')
+  ) {
+    expected = 2
+  } else if (rpms.length > 0 && rpms.length < 4 && !makeLow.includes('bitmain') && !makeLow.includes('antminer')) {
+    expected = rpms.length
+  }
+
+  if (rpms.length > expected) {
+    expected = rpms.length
+  }
+
+  const active = rpms.filter(r => typeof r === 'number' && r > 500).length
+  const tooltip = rpms.length > 0
+    ? `Вентиляторы: ${rpms.map(r => `${r} RPM`).join(' • ')}`
+    : 'Нет данных с датчиков вентиляторов'
+
+  if (!m.online || !m.is_mining) {
+    return { status: 'idle', active, expected, tooltip }
+  }
+
+  const isError = active < expected || rpms.length < expected
+  return {
+    status: isError ? 'error' : 'ok',
+    active,
+    expected,
+    tooltip
+  }
+}
+
 const rowBorderClass = (m: MinerView): string => {
   if (!m.online || m.is_alarm) return 'border-l-2 border-l-red-500'
   if (m.is_hot || isForeignPool(m)) return 'border-l-2 border-l-amber-500'
@@ -450,6 +499,7 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
           m.max_chip_temp,
           m.active_boards,
           m.total_boards,
+          (m.fan_rpms || []).join(','),
           m.pool_url || m.stratum_url || '',
           m.last_seen_unix,
           isForeignPool(m),
@@ -576,7 +626,7 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
           <span class="text-base leading-none pl-0.5 opacity-35">›</span>
         </div>
 
-        <!-- Правая часть: онлайн (цифры + кнопки перезагрузки и паузы) -->
+        <!-- Правая часть: онлайн (хешрейт, температура и индикатор вентиляторов) -->
         <div v-else class="flex items-center gap-1.5 shrink-0">
           <span
             class="px-2 py-1 rounded-lg text-[13px] font-mono font-bold tabular-nums whitespace-nowrap min-w-[78px] text-right"
@@ -598,42 +648,29 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
             {{ m.is_hot ? '🔥' : '' }}{{ m.max_chip_temp > 0 ? `${m.max_chip_temp.toFixed(1)}°` : '—' }}
           </span>
 
-          <!-- Кнопка перезагрузки -->
-          <button
-            type="button"
-            @click.stop="emit('restart-miner', m)"
-            class="w-7 h-7 rounded-lg border flex items-center justify-center transition shrink-0"
-            :class="theme === 'light'
-              ? 'bg-white hover:bg-amber-50 border-slate-200 text-slate-600 hover:text-amber-700'
-              : 'bg-zinc-800/80 hover:bg-amber-500/20 border-zinc-700 text-zinc-300 hover:text-amber-300'"
-            title="Перезагрузить"
-          >
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
-              <path d="M21 3v5h-5" />
-            </svg>
-          </button>
-
-          <!-- Кнопка пауза / старт -->
-          <button
-            type="button"
-            @click.stop="emit('toggle-miner', m)"
-            class="w-7 h-7 rounded-lg border flex items-center justify-center transition shrink-0"
-            :class="m.is_mining
+          <!-- Индикатор вентиляторов (вместо кнопок паузы и ребута) -->
+          <span
+            v-if="getFanStatus(m).status !== 'hidden'"
+            class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[12px] font-mono font-bold tabular-nums whitespace-nowrap shrink-0"
+            :class="getFanStatus(m).status === 'ok'
               ? (theme === 'light'
-                ? 'bg-white hover:bg-red-50 border-slate-200 text-slate-600 hover:text-red-600'
-                : 'bg-zinc-800/80 hover:bg-red-500/20 border-zinc-700 text-zinc-300 hover:text-red-400')
-              : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-500'"
-            :title="m.is_mining ? 'Поставить на паузу' : 'Запустить майнинг'"
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400')
+              : getFanStatus(m).status === 'error'
+                ? (theme === 'light'
+                  ? 'bg-red-50 border-red-300 text-red-700'
+                  : 'bg-red-500/20 border-red-500/40 text-red-400')
+                : (theme === 'light'
+                  ? 'bg-slate-100 border-slate-200 text-slate-500'
+                  : 'bg-zinc-800/80 border-zinc-700 text-zinc-400')"
+            :title="getFanStatus(m).tooltip"
           >
-            <svg v-if="m.is_mining" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="6" y="4" width="4" height="16" rx="1" />
-              <rect x="14" y="4" width="4" height="16" rx="1" />
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10.827 16.379a6.082 6.082 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618l1.45-5.412Z" />
+              <circle cx="12" cy="12" r="1" />
             </svg>
-            <svg v-else class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-              <polygon points="6 4 20 12 6 20 6 4" />
-            </svg>
-          </button>
+            <span>{{ getFanStatus(m).active }}/{{ getFanStatus(m).expected }}</span>
+          </span>
         </div>
       </div>
 
