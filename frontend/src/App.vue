@@ -107,6 +107,8 @@ let unsubBatch: (() => void) | null = null
 let unsubScan: (() => void) | null = null
 let unsubUpdate: (() => void) | null = null
 let unsubPush: (() => void) | null = null
+let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null
+let periodicUpdateTimer: ReturnType<typeof setInterval> | null = null
 let lastDutySummary = ''
 
 // Живой объект майнера для Bottom Sheet (обновляется при каждом опросе)
@@ -185,7 +187,7 @@ const sendNativePush = (payload: any) => {
 }
 
 const checkUpdates = async (silent = true) => {
-  if (checkingUpdate.value) return
+  if (checkingUpdate.value || installingUpdate.value) return
   checkingUpdate.value = true
   if (!silent) {
     updateErrorMsg.value = ''
@@ -359,10 +361,19 @@ onMounted(async () => {
     sendNativePush(ev?.data !== undefined ? ev.data : ev)
   })
 
-  setTimeout(() => checkUpdates(true), 3000)
+  // Автоматическая тихая проверка обновлений при запуске и каждые 6 часов
+  startupUpdateTimer = setTimeout(() => {
+    checkUpdates(true)
+  }, 3000)
+
+  periodicUpdateTimer = setInterval(() => {
+    checkUpdates(true)
+  }, 6 * 60 * 60 * 1000)
 })
 
 onUnmounted(() => {
+  if (startupUpdateTimer) clearTimeout(startupUpdateTimer)
+  if (periodicUpdateTimer) clearInterval(periodicUpdateTimer)
   unsubState?.()
   unsubBatch?.()
   unsubScan?.()
@@ -865,12 +876,19 @@ const deleteSite = async (id: string) => {
 
       <button
         @click="activeTab = 'settings'"
-        class="flex flex-col items-center justify-center gap-1 py-1 text-xs font-bold transition"
+        class="relative flex flex-col items-center justify-center gap-1 py-1 text-xs font-bold transition"
         :class="activeTab === 'settings' ? 'text-emerald-600' : (theme === 'light' ? 'text-slate-500' : 'text-zinc-400')"
       >
-        <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-        </svg>
+        <span class="relative inline-flex">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span
+            v-if="updateInfo?.has_update"
+            class="absolute -top-0.5 -right-1 w-2 h-2 rounded-full bg-sky-500 ring-2"
+            :class="theme === 'light' ? 'ring-white' : 'ring-[#18191d]'"
+          />
+        </span>
         <span>Настройки</span>
       </button>
     </nav>
