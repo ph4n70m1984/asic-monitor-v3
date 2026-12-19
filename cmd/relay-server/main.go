@@ -16,9 +16,11 @@ import (
 )
 
 type PendingCommand struct {
-	ID     string `json:"id"`
-	IP     string `json:"ip"`
-	Action string `json:"action"` // pause | resume | restart
+	ID      string          `json:"id"`
+	IP      string          `json:"ip"`
+	Action  string          `json:"action"`            // pause | resume | restart | set_pools
+	Pools   json.RawMessage `json:"pools,omitempty"`   // массив пулов для set_pools
+	Restart bool            `json:"restart,omitempty"` // перезагрузка после смены пулов
 }
 
 type PushPayload struct {
@@ -39,8 +41,10 @@ type SiteSnapshotResponse struct {
 }
 
 type CommandRequest struct {
-	IP     string `json:"ip"`
-	Action string `json:"action"`
+	IP      string          `json:"ip"`
+	Action  string          `json:"action"`
+	Pools   json.RawMessage `json:"pools,omitempty"`
+	Restart bool            `json:"restart,omitempty"`
 }
 
 type persistedSiteSnapshot struct {
@@ -326,15 +330,22 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 
 		ip := strings.TrimSpace(req.IP)
 		action := strings.ToLower(strings.TrimSpace(req.Action))
-		if ip == "" || (action != "pause" && action != "resume" && action != "restart") {
-			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid ip or action (pause|resume|restart)"})
+		validAction := action == "pause" || action == "resume" || action == "restart" || action == "set_pools"
+		if ip == "" || !validAction {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid ip or action (pause|resume|restart|set_pools)"})
+			return
+		}
+		if action == "set_pools" && (len(req.Pools) == 0 || strings.TrimSpace(string(req.Pools)) == "null" || strings.TrimSpace(string(req.Pools)) == "[]") {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "pools array is required for set_pools"})
 			return
 		}
 
 		cmd := PendingCommand{
-			ID:     randomID(),
-			IP:     ip,
-			Action: action,
+			ID:      randomID(),
+			IP:      ip,
+			Action:  action,
+			Pools:   req.Pools,
+			Restart: req.Restart,
 		}
 
 		s.mu.Lock()

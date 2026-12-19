@@ -15,9 +15,11 @@ import (
 )
 
 type PendingCommand struct {
-	ID     string `json:"id"`
-	IP     string `json:"ip"`
-	Action string `json:"action"` // pause | resume | restart
+	ID      string               `json:"id"`
+	IP      string               `json:"ip"`
+	Action  string               `json:"action"`            // pause | resume | restart | set_pools
+	Pools   []scanner.PoolConfig `json:"pools,omitempty"`   // заполняется для set_pools
+	Restart bool                 `json:"restart,omitempty"` // перезагрузка после смены пулов
 }
 
 type PushPayload struct {
@@ -106,6 +108,21 @@ func main() {
 									break
 								}
 							}
+
+							if cmd.Action == "set_pools" {
+								if err := engine.SetPools(cmd.IP, user, pass, makeName, firmware, cmd.Pools); err != nil {
+									log.Printf("ошибка set_pools (%s): %v", cmd.IP, err)
+									continue
+								}
+								log.Printf("пулы обновлены для %s (%d слотов)", cmd.IP, len(cmd.Pools))
+								if cmd.Restart {
+									if err := engine.ExecuteAction(cmd.IP, user, pass, makeName, firmware, "restart"); err != nil {
+										log.Printf("пулы обновлены, но ошибка restart (%s): %v", cmd.IP, err)
+									}
+								}
+								continue
+							}
+
 							if err := engine.ExecuteAction(cmd.IP, user, pass, makeName, firmware, cmd.Action); err != nil {
 								log.Printf("ошибка команды %s (%s): %v", cmd.Action, cmd.IP, err)
 							}
