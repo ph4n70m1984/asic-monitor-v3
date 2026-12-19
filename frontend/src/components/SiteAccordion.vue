@@ -441,7 +441,7 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
           theme
         ]"
         @click="menuOpen = false; emit('inspect-miner', m)"
-        class="miner-row px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition cursor-pointer"
+        class="miner-row px-3.5 py-2 flex items-center justify-between gap-2.5 transition cursor-pointer"
         :class="[
           rowBorderClass(m),
           !m.online
@@ -451,23 +451,35 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
               : (theme === 'light' ? 'hover:bg-slate-50' : 'hover:bg-[#222429]')
         ]"
       >
-        <!-- Левая часть: 3 чётких уровня (воркер / стратум / бренд и модель) -->
-        <div class="min-w-0 flex-1 flex flex-col gap-1">
+        <!-- Левая + средняя часть: воркер и рядом колонка (пул + модель) -->
+        <div class="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4">
           <!-- 1. Воркер -->
-          <span
-            class="font-bold text-[15px] leading-tight truncate"
-            :title="`IP: ${m.ip} (нажмите для подробностей)`"
-            :class="!m.online
-              ? (theme === 'light' ? 'text-red-800' : 'text-red-300')
-              : (theme === 'light' ? 'text-slate-900' : 'text-zinc-100')"
-          >
-            {{ m.worker || m.ip }}
-          </span>
-
-          <!-- 2. Стратум (подсветка янтарным, если пул отличается от основного на площадке) -->
-          <div v-if="m.pool_url || m.stratum_url" class="flex items-center min-w-0">
+          <div class="min-w-0 sm:w-44 shrink-0">
             <span
-              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-mono leading-none truncate max-w-full"
+              class="block font-bold text-[15px] leading-tight truncate"
+              :title="`IP: ${m.ip} (нажмите для подробностей)`"
+              :class="!m.online
+                ? (theme === 'light' ? 'text-red-800' : 'text-red-300')
+                : (theme === 'light' ? 'text-slate-900' : 'text-zinc-100')"
+            >
+              {{ m.worker || m.ip }}
+            </span>
+
+            <div
+              v-if="!m.online && m.last_error"
+              class="text-[11px] font-mono truncate opacity-80 mt-0.5"
+              :class="theme === 'light' ? 'text-red-700' : 'text-red-300'"
+            >
+              {{ m.last_error }}
+            </div>
+          </div>
+
+          <!-- 2. Средняя колонка: пул + модель + прошивка в ряд -->
+          <div class="min-w-0 flex-1 flex items-center gap-2 flex-wrap">
+            <!-- URL пула -->
+            <span
+              v-if="m.pool_url || m.stratum_url"
+              class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[11px] font-mono leading-none truncate max-w-[170px]"
               :class="isForeignPool(m)
                 ? (theme === 'light'
                   ? 'bg-amber-50 border-amber-300 text-amber-900 font-bold'
@@ -487,13 +499,11 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
               </svg>
               <span class="truncate">{{ formatPoolHost(m.pool_url || m.stratum_url) }}</span>
             </span>
-          </div>
 
-          <!-- 3. Бренд + модель + прошивка (+ бейдж отвала плат) -->
-          <div class="flex items-center gap-1.5 min-w-0 flex-wrap text-[12px] leading-tight">
+            <!-- Производитель + модель -->
             <span
               v-if="getHardwareParts(m).brand || getHardwareParts(m).model"
-              class="truncate"
+              class="text-[12px] leading-tight truncate whitespace-nowrap"
               :class="theme === 'light' ? 'text-slate-600' : 'text-zinc-300'"
             >
               <strong
@@ -501,10 +511,10 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
                 class="font-semibold"
                 :class="theme === 'light' ? 'text-slate-800' : 'text-zinc-200'"
               >{{ getHardwareParts(m).brand }}</strong>
-              <template v-if="getHardwareParts(m).brand && getHardwareParts(m).model"> </template>
-              <span v-if="getHardwareParts(m).model">{{ getHardwareParts(m).model }}</span>
+              <span v-if="getHardwareParts(m).model" class="ml-1">{{ getHardwareParts(m).model }}</span>
             </span>
 
+            <!-- Прошивка -->
             <span
               v-if="getHardwareParts(m).fw"
               class="px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap"
@@ -515,6 +525,7 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
               {{ getHardwareParts(m).fw }}
             </span>
 
+            <!-- Бейдж отвала плат -->
             <span
               v-if="m.online && m.total_boards > 0 && m.active_boards < m.total_boards"
               class="px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold leading-none bg-red-500/15 text-red-400 border-red-500/30 whitespace-nowrap"
@@ -522,14 +533,6 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
             >
               {{ m.active_boards }}/{{ m.total_boards }} плат
             </span>
-          </div>
-
-          <div
-            v-if="!m.online && m.last_error"
-            class="text-[11px] font-mono truncate opacity-80"
-            :class="theme === 'light' ? 'text-red-700' : 'text-red-300'"
-          >
-            {{ m.last_error }}
           </div>
         </div>
 
@@ -635,6 +638,6 @@ const triggerBatchAction = (action: 'resume' | 'pause') => {
 <style scoped>
 .miner-row {
   content-visibility: auto;
-  contain-intrinsic-size: 0 76px;
+  contain-intrinsic-size: 0 56px;
 }
 </style>
