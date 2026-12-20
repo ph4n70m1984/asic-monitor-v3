@@ -17,7 +17,20 @@
 
 1. **Локальная сеть (LAN / `direct`):** клиент напрямую сканирует указанную подсеть (CIDR) и опрашивает майнеры через `asic-rs-ffi`.
 2. **Встроенный VPN (`auto` / `profile`):** клиент поднимает userspace WireGuard-туннель на основе загруженного конфига и маршрутизирует трафик к нужным подсетям согласно `AllowedIPs`. Один туннель может обслуживать несколько подсетей.
-3. **Агент + Relay (`server`):** для площадок за серым IP / NAT без VPN на роутере или мини-ПК площадки запускается `site-agent`, который отправляет телеметрию на ваш собственный `relay-server` (можно развернуть как на VPS, так и прямо на роутере OpenWrt ARM64 или Keenetic с Entware). Клиент получает данные по HTTPS/HTTP REST API по связке `Relay URL` + `site_tag` + `API Key`.
+3. **Агент + Relay (`server`):** для площадок за серым IP / NAT без VPN на роутере или мини-ПК площадки запускается `site-agent`, который отправляет телеметрию на ваш собственный `relay-server` (можно развернуть как на VPS, так и прямо на роутере OpenWrt ARM64 или Keenetic с Entware). Клиент получает данные и отправляет команды по REST API по связке `ServerURL` + `site_tag` + `API Key`.
+
+### Сквозное управление питанием площадки (`power-relay`)
+
+Цепочка работает поверх существующей очереди команд и ACK-механизма:
+1. **Клиент (Vue + Wails bindings):** `SiteActionsBar.vue` отображает кнопки **ВКЛ / Ребут / ВЫКЛ** только при выборе конкретной площадки (`selectedSite`), если `HasSitePowerRelay(site.id)` вернул `true`. Для выключения/ребута используется двухэтапное подтверждение (диалог + ввод названия площадки).
+2. **Бэкенд (`FarmService` / `plugins_bridge.go`):** `ControlSitePowerRelay` проверяет правило в `PowerRelayPlugin` (пауза майнеров перед отключением, кулдаун, busy lock), находит площадку по `ID` в `SiteConfig` и для режимов `server` / `agent` (или при заполненных `ServerURL` + `SiteTag`) отправляет `POST /api/v1/client/sites/{site_tag}/command` с `action: "relay_action"` и объектом `relay`, эмитя `farm:command_status`.
+3. **`relay-server` (`cmd/relay-server/main.go`):** принимает `action: "relay_action"` с `relay` (`json.RawMessage`), кладёт в очередь `st.commands`, выдаёт на следующем `push` агенту и фиксирует статус `queued → sent → ok/error` по `POST /api/v1/agent/sites/{site_tag}/ack`.
+4. **`site-agent` (`cmd/site-agent/main.go`):** исполняет `relay_action` локально в подсети площадки (`ewelink_lan` — HTTP DIY-запрос на `http://<ip>:8081/zeroconf/switch`, `tuya_local` — точка подключения TCP v3.3/v3.4 на порт `6668`, поддержка `cycle` с задержкой) и отправляет ACK обратно на `relay-server`.
+
+### Бэкап и восстановление плагинов (ConfigBackup v2)
+
+- При экспорте (`ExportConfigJSON`) в JSON включаются `plugin_states` и `plugin_configs` (`omitempty` для совместимости с бэкапами v1).
+- При импорте (`ImportConfigJSON`) состояния и конфиги записываются в `FarmService`, сохраняются в `plugins.json` через `savePluginsLocked()` и сразу применяются к работающему `pluginMgr` (`UpdateConfig`, затем `SetEnabled`), после чего `App.vue` через `@config-imported` перезагружает список плагинов и доступность `power-relay`.
 
 ### Детектор режима белых списков (БС)
 
@@ -37,4 +50,4 @@
 - Кастомные CSS-чекбоксы (`custom-check`) для корректного отображения в тёмной и светлой темах Android WebView.
 - Адаптивный режим отображения площадок `compactSitesMode` (`> 8` площадок): вместо сетки плиток отображается компактный селектор с поиском, кнопкой сброса `✕` и лентой только проблемных площадок.
 - Троттлинг IPC-обновлений состояния (`emitStateNow`) с принудительной отправкой (`emitStateForce`) после критических действий (например, импорта бэкапа).
-- Приоритетная сортировка (`priorityScore`): оффлайн → авария / неисправный вентилятор → перегрев / чужой пул → пауза → норма
+- Приоритетная сортировка (`priorityScore`): оффлайн → авария / неисправный вентилятор → перегрев / чужой пул → пауза → норма.
