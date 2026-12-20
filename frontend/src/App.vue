@@ -31,6 +31,11 @@ const selectedIPs = ref<string[]>([])
 const reconnectingVPN = ref(false)
 const refreshingAll = ref(false)
 
+// Шторка/модалка выбора площадки (для 9+ / 50–100 площадок)
+const sitePickerOpen = ref(false)
+const sitePickerQuery = ref('')
+const sitePickerOnlyProblems = ref(false)
+
 // Детальная карточка / шторка майнера
 const inspectedMinerIP = ref<string | null>(null)
 const inspectedMinerSite = ref<string>('')
@@ -118,6 +123,9 @@ let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null
 let periodicUpdateTimer: ReturnType<typeof setInterval> | null = null
 let lastDutySummary = ''
 
+// Порог переключения: до 8 площадок — сетка плиток, 9+ — селектор + проблемные
+const compactSitesMode = computed(() => (state.value.sites || []).length > 8)
+
 // Выбранная площадка (объект)
 const selectedSite = computed(() =>
   selectedSiteId.value === 'all'
@@ -192,6 +200,34 @@ const isSiteStale = (s: { updated_unix?: number; is_stale?: boolean; vpn_label?:
   return (Math.floor(Date.now() / 1000) - s.updated_unix) > 180
 }
 
+const isSiteProblem = (s: any): boolean =>
+  isSiteStale(s) || s.offline_count > 0 || s.alarm_count > 0 || Boolean(getSitePoolBadge(s)?.warn)
+
+const problemSites = computed(() =>
+  (state.value.sites || []).filter(isSiteProblem)
+)
+
+const filteredPickerSites = computed(() => {
+  let list = state.value.sites || []
+  if (sitePickerOnlyProblems.value) {
+    list = list.filter(isSiteProblem)
+  }
+  const q = sitePickerQuery.value.trim().toLowerCase()
+  if (q) {
+    list = list.filter(s =>
+      s.name.toLowerCase().includes(q) ||
+      (getSitePoolBadge(s)?.text || '').toLowerCase().includes(q)
+    )
+  }
+  // Проблемные всегда выше
+  return [...list].sort((a, b) => {
+    const pa = isSiteProblem(a) ? 0 : 1
+    const pb = isSiteProblem(b) ? 0 : 1
+    if (pa !== pb) return pa - pb
+    return a.name.localeCompare(b.name, undefined, { numeric: true })
+  })
+})
+
 const getSiteAgeLabel = (s: { updated_unix?: number; is_stale?: boolean }): string => {
   if (!s.updated_unix || s.updated_unix <= 0) return 'нет данных'
   return formatLastSeen(s.updated_unix)
@@ -200,6 +236,23 @@ const getSiteAgeLabel = (s: { updated_unix?: number; is_stale?: boolean }): stri
 const hasStaleSites = computed(() =>
   (state.value.sites || []).some(isSiteStale)
 )
+
+// Локальное время последнего обновления (без расхождения с UTC)
+const lastUpdatedLocal = computed(() => {
+  let maxUnix = 0
+  for (const s of state.value.sites || []) {
+    if (s.updated_unix && s.updated_unix > maxUnix) {
+      maxUnix = s.updated_unix
+    }
+  }
+  if (maxUnix > 0) return formatLocalTime(maxUnix)
+  return state.value.updated_at || '--:--:--'
+})
+
+const selectSiteFromPicker = (id: string) => {
+  selectedSiteId.value = id
+  sitePickerOpen.value = false
+}
 
 const handleRefreshAll = async () => {
   if (refreshingAll.value) return
@@ -249,7 +302,7 @@ const syncAndroidDutyService = (enabled: boolean) => {
 
   const ph = ((state.value.total_hash_th || 0) / 1000).toFixed(2)
   const title = `Дежурный: ${state.value.total_count} ASIC • ${ph} PH/s`
-  const text = `Сбои: ${state.value.alarm_count} | Оффлайн: ${state.value.offline_count} • ${state.value.updated_at}`
+  const text = `Сбои: ${state.value.alarm_count} | Оффлайн: ${state.value.offline_count} • ${lastUpdatedLocal.value}`
   const summaryKey = `${title}|${text}`
   if (summaryKey === lastDutySummary) return
   lastDutySummary = summaryKey
@@ -745,7 +798,7 @@ const deleteSite = async (id: string) => {
 
     <!-- ВКЛАДКА 1: ФЕРМА -->
     <main v-if="activeTab === 'farm'" class="flex-1 w-full max-w-3xl mx-auto px-3.5 space-y-3">
-      <!-- Сводная карточка с временем обновления и кнопкой принудительного запроса -->
+      <!-- Сводная карточка с локальным временем обновления и кнопкой принудительного запроса -->
       <section
         class="rounded-2xl border-2 px-4 py-3 shadow-xs transition-colors"
         :class="theme === 'light' ? 'bg-white border-emerald-200/90' : 'bg-[#1a1b1e] border-emerald-500/30'"
@@ -762,7 +815,7 @@ const deleteSite = async (id: string) => {
               Сбои: {{ state.alarm_count }} | Оффлайн: {{ state.offline_count }} | Горячие: {{ state.hot_count }} | Пауза: {{ state.paused_count }}
             </div>
             <div class="mt-1 text-[12px] font-mono opacity-80 flex items-center gap-1.5 flex-wrap">
-              <span>Обновлено: {{ state.updated_at || '--:--:--' }}</span>
+              <span>Обновлено: {{ lastUpdatedLocal }}</span>
               <span v-if="hasStaleSites" class="text-amber-500 font-bold">
                 • есть устаревшие данные
               </span>
@@ -804,8 +857,8 @@ const deleteSite = async (id: string) => {
         </div>
       </section>
 
-      <!-- Обзор площадок компактными плитками (крупный читаемый шрифт) -->
-      <section v-if="(state.sites || []).length > 1" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <!-- РЕЖИМ 1 (до 8 площадок): компактная сетка плиток -->
+      <section v-if="(state.sites || []).length > 1 && !compactSitesMode" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <button
           type="button"
           @click="selectedSiteId = 'all'"
@@ -869,6 +922,80 @@ const deleteSite = async (id: string) => {
             {{ isSiteStale(s) ? `⚠ ${getSiteAgeLabel(s)}` : formatLocalTime(s.updated_unix) }}
           </div>
         </button>
+      </section>
+
+      <!-- РЕЖИМ 2 (9+ площадок, масштабируется до 100+): компактный селектор + только проблемные -->
+      <section v-else-if="compactSitesMode" class="space-y-2">
+        <button
+          type="button"
+          @click="sitePickerOpen = true"
+          class="w-full px-3.5 py-2.5 rounded-xl border flex items-center justify-between gap-2 transition"
+          :class="theme === 'light'
+            ? 'bg-white border-slate-200 hover:bg-slate-50 text-slate-900'
+            : 'bg-[#1a1b1e] border-zinc-800 hover:bg-zinc-800/70 text-zinc-100'"
+        >
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="text-[13px] opacity-60 font-bold shrink-0">Площадка:</span>
+            <span class="text-[15px] font-extrabold truncate">
+              {{ selectedSite ? selectedSite.name : `Все (${(state.sites || []).length})` }}
+            </span>
+            <span
+              v-if="selectedSite && getSitePoolBadge(selectedSite)"
+              class="text-[12px] font-mono truncate"
+              :class="getSitePoolBadge(selectedSite)?.warn ? 'text-amber-500 font-bold' : 'text-cyan-400'"
+            >
+              • {{ getSitePoolBadge(selectedSite)?.text }}
+            </span>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <span
+              v-if="problemSites.length > 0"
+              class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-red-500/15 text-red-400 border border-red-500/30"
+            >
+              {{ problemSites.length }} с пробл.
+            </span>
+            <span class="text-xs opacity-60">▾</span>
+          </div>
+        </button>
+
+        <!-- Лента только проблемных площадок -->
+        <div v-if="problemSites.length > 0" class="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          <button
+            v-if="selectedSiteId !== 'all'"
+            type="button"
+            @click="selectedSiteId = 'all'"
+            class="px-3 py-1.5 rounded-xl border text-[12px] font-bold whitespace-nowrap shrink-0 transition"
+            :class="theme === 'light'
+              ? 'bg-slate-100 border-slate-300 text-slate-800'
+              : 'bg-zinc-800 border-zinc-700 text-zinc-200'"
+          >
+            Все
+          </button>
+
+          <button
+            v-for="s in problemSites"
+            :key="s.id"
+            type="button"
+            @click="selectedSiteId = s.id"
+            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-[12px] font-bold whitespace-nowrap shrink-0 transition"
+            :class="selectedSiteId === s.id
+              ? (theme === 'light' ? 'bg-emerald-50 border-emerald-500 text-emerald-900' : 'bg-emerald-500/15 border-emerald-500 text-zinc-100')
+              : (isSiteStale(s) || getSitePoolBadge(s)?.warn
+                ? (theme === 'light' ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-amber-500/10 border-amber-500/40 text-amber-300')
+                : (theme === 'light' ? 'bg-red-50 border-red-300 text-red-900' : 'bg-red-500/10 border-red-500/40 text-red-300'))"
+          >
+            <span
+              class="w-2 h-2 rounded-full shrink-0"
+              :class="isSiteStale(s) ? 'bg-amber-500 animate-pulse' : (s.offline_count > 0 || s.alarm_count > 0 ? 'bg-red-500' : 'bg-amber-500')"
+            />
+            <span>{{ s.name }}</span>
+            <span v-if="s.offline_count > 0" class="font-mono text-red-400">{{ s.offline_count }} off</span>
+            <span v-else-if="s.alarm_count > 0" class="font-mono text-red-400">{{ s.alarm_count }} сб.</span>
+            <span v-else-if="isSiteStale(s)" class="font-mono">⚠ {{ getSiteAgeLabel(s) }}</span>
+            <span v-else-if="getSitePoolBadge(s)?.warn" class="font-mono">{{ getSitePoolBadge(s)?.text }}</span>
+          </button>
+        </div>
       </section>
 
       <!-- Поиск и фильтры -->
@@ -1144,6 +1271,108 @@ const deleteSite = async (id: string) => {
       </button>
     </nav>
 
+    <!-- Шторка / модалка выбора площадки (для 9+ / 50–100 площадок) -->
+    <Teleport to="body">
+      <div
+        v-if="sitePickerOpen"
+        class="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs"
+        @click.self="sitePickerOpen = false"
+      >
+        <div
+          class="w-full max-w-md rounded-t-3xl sm:rounded-3xl border-t sm:border p-4 space-y-3 shadow-2xl max-h-[82vh] flex flex-col"
+          :class="theme === 'light'
+            ? 'bg-white border-slate-200 text-slate-900'
+            : 'bg-[#18191d] border-zinc-800 text-zinc-100'"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <h3 class="font-extrabold text-[17px]">Выбор площадки ({{ (state.sites || []).length }})</h3>
+            <button
+              type="button"
+              @click="sitePickerOpen = false"
+              class="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-bold"
+              :class="theme === 'light' ? 'bg-slate-100 border-slate-200' : 'bg-zinc-800 border-zinc-700'"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <input
+              v-model="sitePickerQuery"
+              type="text"
+              placeholder="Поиск по названию или пулу..."
+              class="flex-1 px-3 py-2 rounded-xl border text-[14px]"
+              :class="theme === 'light'
+                ? 'bg-slate-50 border-slate-300 text-slate-900'
+                : 'bg-[#121316] border-zinc-700 text-zinc-100'"
+            />
+            <button
+              type="button"
+              @click="sitePickerOnlyProblems = !sitePickerOnlyProblems"
+              class="px-3 py-2 rounded-xl border text-[12px] font-extrabold whitespace-nowrap transition"
+              :class="sitePickerOnlyProblems
+                ? 'bg-red-500/15 border-red-500/40 text-red-400'
+                : (theme === 'light' ? 'bg-slate-100 border-slate-300 text-slate-700' : 'bg-zinc-800 border-zinc-700 text-zinc-300')"
+            >
+              Сбои ({{ problemSites.length }})
+            </button>
+          </div>
+
+          <div class="overflow-y-auto space-y-1.5 pr-0.5 flex-1">
+            <button
+              type="button"
+              @click="selectSiteFromPicker('all')"
+              class="w-full px-3 py-2.5 rounded-xl border flex items-center justify-between text-left transition"
+              :class="selectedSiteId === 'all'
+                ? (theme === 'light' ? 'bg-emerald-50 border-emerald-500' : 'bg-emerald-500/15 border-emerald-500')
+                : (theme === 'light' ? 'bg-slate-50 border-slate-200 hover:bg-slate-100' : 'bg-[#121316] border-zinc-800 hover:bg-zinc-800/70')"
+            >
+              <span class="font-extrabold text-[14px]">Все площадки</span>
+              <span class="text-[13px] font-mono opacity-80">{{ state.active_count }}/{{ state.total_count }} • {{ totalPH }} PH/s</span>
+            </button>
+
+            <button
+              v-for="s in filteredPickerSites"
+              :key="s.id"
+              type="button"
+              @click="selectSiteFromPicker(s.id)"
+              class="w-full px-3 py-2.5 rounded-xl border flex items-center justify-between gap-2 text-left transition"
+              :class="selectedSiteId === s.id
+                ? (theme === 'light' ? 'bg-emerald-50 border-emerald-500' : 'bg-emerald-500/15 border-emerald-500')
+                : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-50' : 'bg-[#121316] border-zinc-800 hover:bg-zinc-800/70')"
+            >
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span
+                    class="w-2 h-2 rounded-full shrink-0"
+                    :class="isSiteStale(s) ? 'bg-amber-500 animate-pulse' : (s.alarm_count > 0 || s.offline_count > 0 ? 'bg-red-500' : 'bg-emerald-500')"
+                  />
+                  <span class="font-extrabold text-[14px] truncate">{{ s.name }}</span>
+                </div>
+                <div class="text-[12px] font-mono opacity-75 truncate mt-0.5 flex items-center gap-1.5">
+                  <span v-if="getSitePoolBadge(s)" :class="getSitePoolBadge(s)?.warn ? 'text-amber-500 font-bold' : 'text-cyan-400'">
+                    {{ getSitePoolBadge(s)?.text }}
+                  </span>
+                  <span v-if="s.updated_unix && s.updated_unix > 0" :class="isSiteStale(s) ? 'text-amber-500 font-bold' : ''">
+                    • {{ isSiteStale(s) ? `⚠ ${getSiteAgeLabel(s)}` : formatLocalTime(s.updated_unix) }}
+                  </span>
+                </div>
+              </div>
+
+              <div class="text-right shrink-0 font-mono">
+                <div class="text-[14px] font-extrabold">{{ s.active_count }}/{{ s.total_count }}</div>
+                <div class="text-[12px] opacity-70">{{ s.total_ph.toFixed(1) }} PH/s</div>
+              </div>
+            </button>
+
+            <div v-if="filteredPickerSites.length === 0" class="py-6 text-center text-sm opacity-60">
+              Площадки не найдены
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
     <!-- Шторка / Drawer детальной телеметрии майнера -->
     <MinerDetailSheet
       :miner="inspectedMiner"
@@ -1197,3 +1426,8 @@ const deleteSite = async (id: string) => {
     />
   </div>
 </template>
+
+<style scoped>
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+</style>
