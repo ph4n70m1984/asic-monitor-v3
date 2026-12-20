@@ -175,6 +175,61 @@ const getFanStatus = (m: MinerView) => {
   if (!m.online || !m.is_mining) return { status: 'idle', active, expected, tooltip }
   return { status: active < expected || rpms.length < expected ? 'error' : 'ok', active, expected, tooltip }
 }
+
+const cleanModelName = (raw: string): string => {
+  let s = raw.trim()
+  s = s.replace(/PlusPlus/gi, '++').replace(/Plus/gi, '+')
+  s = s.replace(/V[A-Z]\d+$/i, '')
+  s = s.replace(/([a-z0-9])(Pro|XP|Hydro)$/i, '$1 $2')
+  return s.trim()
+}
+
+const getHardwareParts = (m: MinerView): {
+  brand: string
+  model: string
+  fw: string
+  isVnish: boolean
+} => {
+  const makeRaw = (m.make || '').trim()
+  const modelRaw = (m.model || '').trim()
+  const fwRaw = (m.firmware || '').trim()
+
+  const makeLow = makeRaw.toLowerCase()
+  const modelLow = modelRaw.toLowerCase()
+  const fwLow = fwRaw.toLowerCase()
+
+  const isVnish = fwLow.includes('vnish') || modelLow.includes('vnish')
+  const isWhatsminer =
+    makeLow.includes('whatsminer') ||
+    makeLow.includes('microbt') ||
+    modelLow.includes('whatsminer') ||
+    /^m[2356]\d/i.test(modelRaw)
+  const isAntminer =
+    makeLow.includes('antminer') ||
+    makeLow.includes('bitmain') ||
+    modelLow.includes('antminer') ||
+    /^[st]\d{2}/i.test(modelRaw)
+
+  let brand = ''
+  if (isWhatsminer) brand = 'WhatsMiner'
+  else if (isAntminer) brand = 'Antminer'
+  else if (makeRaw) brand = makeRaw
+
+  let model = modelRaw
+  if (brand && model.toLowerCase().startsWith(brand.toLowerCase())) {
+    model = model.slice(brand.length).trim()
+  }
+  model = cleanModelName(model)
+
+  let fw = ''
+  if (isVnish) {
+    fw = 'Vnish'
+  } else if (fwRaw && !fwLow.includes('stock') && fwRaw.toLowerCase() !== brand.toLowerCase()) {
+    fw = fwRaw
+  }
+
+  return { brand, model, fw, isVnish }
+}
 </script>
 
 <template>
@@ -184,27 +239,27 @@ const getFanStatus = (m: MinerView) => {
   >
     <!-- Шапка таблицы с кнопками сортировки -->
     <div
-      class="px-3.5 py-2 border-b flex items-center justify-between gap-2 text-[11px] font-bold"
+      class="px-3.5 py-2.5 border-b flex items-center justify-between gap-2 text-[13px] font-bold"
       :class="theme === 'light'
         ? 'bg-slate-50 border-slate-200 text-slate-600'
-        : 'bg-[#15161a] border-zinc-800 text-zinc-400'"
+        : 'bg-[#15161a] border-zinc-800 text-zinc-300'"
     >
       <label class="flex items-center gap-2 cursor-pointer select-none uppercase tracking-wider shrink-0">
         <input
           v-if="filteredMiners.length > 0"
           type="checkbox"
-          class="w-3.5 h-3.5 rounded accent-emerald-600 cursor-pointer"
+          class="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
           :checked="allVisibleSelected"
           @change="emit('select-all', filteredMiners.map(m => m.ip))"
         />
         <span>{{ filteredMiners.length }} шт.</span>
       </label>
 
-      <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+      <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
         <button
           type="button"
           @click="toggleSort('priority')"
-          class="px-2 py-1 rounded-lg border transition whitespace-nowrap"
+          class="px-2.5 py-1 rounded-lg border transition whitespace-nowrap"
           :class="sortField === 'priority'
             ? (theme === 'light' ? 'bg-emerald-50 border-emerald-400 text-emerald-800' : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300')
             : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-100' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800')"
@@ -215,7 +270,7 @@ const getFanStatus = (m: MinerView) => {
         <button
           type="button"
           @click="toggleSort('hashrate')"
-          class="px-2 py-1 rounded-lg border transition whitespace-nowrap"
+          class="px-2.5 py-1 rounded-lg border transition whitespace-nowrap"
           :class="sortField === 'hashrate'
             ? (theme === 'light' ? 'bg-emerald-50 border-emerald-400 text-emerald-800' : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300')
             : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-100' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800')"
@@ -226,7 +281,7 @@ const getFanStatus = (m: MinerView) => {
         <button
           type="button"
           @click="toggleSort('temp')"
-          class="px-2 py-1 rounded-lg border transition whitespace-nowrap"
+          class="px-2.5 py-1 rounded-lg border transition whitespace-nowrap"
           :class="sortField === 'temp'
             ? (theme === 'light' ? 'bg-emerald-50 border-emerald-400 text-emerald-800' : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300')
             : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-100' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800')"
@@ -270,7 +325,7 @@ const getFanStatus = (m: MinerView) => {
           theme
         ]"
         @click="emit('inspect-miner', m, siteNameMap.get(m.site_id) || '')"
-        class="miner-row px-3.5 py-2 flex items-center justify-between gap-2 transition cursor-pointer"
+        class="miner-row px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition cursor-pointer"
         :class="[
           rowBorderClass(m),
           !m.online
@@ -282,18 +337,18 @@ const getFanStatus = (m: MinerView) => {
       >
         <input
           type="checkbox"
-          class="w-3.5 h-3.5 rounded accent-emerald-600 shrink-0 cursor-pointer"
+          class="w-4 h-4 rounded accent-emerald-600 shrink-0 cursor-pointer"
           :checked="selectedIPs.includes(m.ip)"
           @click.stop
           @change="emit('toggle-select', m.ip)"
         />
 
         <!-- Левая часть: воркер + площадка (если выбраны «Все») -->
-        <div class="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-3">
-          <div class="min-w-0 sm:w-44 shrink-0">
+        <div class="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
+          <div class="min-w-0 sm:w-48 shrink-0">
             <div class="flex items-center gap-1.5 min-w-0">
               <span
-                class="font-bold text-[14px] leading-tight truncate"
+                class="font-bold text-[16px] leading-tight truncate"
                 :class="!m.online
                   ? (theme === 'light' ? 'text-red-800' : 'text-red-300')
                   : (theme === 'light' ? 'text-slate-900' : 'text-zinc-100')"
@@ -302,7 +357,7 @@ const getFanStatus = (m: MinerView) => {
               </span>
               <span
                 v-if="selectedSiteId === 'all' && sites.length > 1"
-                class="px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0"
+                class="px-1.5 py-0.5 rounded text-[11px] font-bold shrink-0"
                 :class="theme === 'light' ? 'bg-slate-100 text-slate-600' : 'bg-zinc-800 text-zinc-400'"
               >
                 {{ siteNameMap.get(m.site_id) }}
@@ -310,20 +365,41 @@ const getFanStatus = (m: MinerView) => {
             </div>
           </div>
 
-          <!-- Модель и чужой пул -->
-          <div class="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap text-[12px]">
-            <span class="truncate" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
-              {{ m.make }} {{ m.model }}
+          <!-- Модель, прошивка, чужой пул и платы -->
+          <div class="min-w-0 flex-1 flex items-center gap-1.5 flex-wrap text-[13px]">
+            <span
+              v-if="getHardwareParts(m).brand || getHardwareParts(m).model"
+              class="truncate whitespace-nowrap"
+              :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'"
+            >
+              <strong
+                v-if="getHardwareParts(m).brand"
+                class="font-semibold"
+                :class="theme === 'light' ? 'text-slate-700' : 'text-zinc-200'"
+              >{{ getHardwareParts(m).brand }}</strong>
+              <span v-if="getHardwareParts(m).model" class="ml-1">{{ getHardwareParts(m).model }}</span>
             </span>
+
+            <span
+              v-if="getHardwareParts(m).fw"
+              class="px-1.5 py-0.5 rounded border text-[11px] font-semibold leading-none whitespace-nowrap"
+              :class="getHardwareParts(m).isVnish
+                ? (theme === 'light' ? 'border-emerald-300 text-emerald-700' : 'border-emerald-500/40 text-emerald-300')
+                : (theme === 'light' ? 'border-slate-300 text-slate-600' : 'border-zinc-700 text-zinc-400')"
+            >
+              {{ getHardwareParts(m).fw }}
+            </span>
+
             <span
               v-if="isForeignPool(m)"
-              class="px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold bg-amber-500/15 border-amber-500/40 text-amber-400"
+              class="px-1.5 py-0.5 rounded border text-[11px] font-mono font-bold bg-amber-500/15 border-amber-500/40 text-amber-400"
             >
               ⚠ {{ formatPoolHost(m.pool_url || m.stratum_url) }}
             </span>
+
             <span
               v-if="m.online && m.total_boards > 0 && m.active_boards < m.total_boards"
-              class="px-1.5 py-0.5 rounded border text-[10px] font-mono font-bold bg-red-500/15 text-red-400 border-red-500/30"
+              class="px-1.5 py-0.5 rounded border text-[11px] font-mono font-bold bg-red-500/15 text-red-400 border-red-500/30"
             >
               {{ m.active_boards }}/{{ m.total_boards }} плат
             </span>
@@ -332,21 +408,21 @@ const getFanStatus = (m: MinerView) => {
 
         <!-- Правая часть: оффлайн -->
         <div v-if="!m.online" class="flex items-center gap-1.5 shrink-0">
-          <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-red-500/15 text-red-400 border border-red-500/25">
+          <span class="px-2.5 py-1 rounded-lg text-[12px] font-bold bg-red-500/15 text-red-400 border border-red-500/25">
             Оффлайн
           </span>
           <span
             v-if="m.last_seen_unix > 0"
-            class="text-[11px] font-mono tabular-nums opacity-60"
+            class="text-[12px] font-mono tabular-nums opacity-70"
           >
             {{ formatLastSeen(m.last_seen_unix) }}
           </span>
         </div>
 
         <!-- Правая часть: онлайн (хешрейт, температура, вентиляторы) -->
-        <div v-else class="flex items-center gap-1 shrink-0">
+        <div v-else class="flex items-center gap-1.5 shrink-0">
           <span
-            class="px-1.5 sm:px-2 py-1 rounded-lg text-[12px] font-mono font-bold tabular-nums min-w-[60px] sm:min-w-[70px] text-right"
+            class="px-2 py-1 rounded-lg text-[14px] font-mono font-bold tabular-nums min-w-[66px] text-right"
             :class="m.is_alarm
               ? 'bg-red-500/15 text-red-400 border border-red-500/25'
               : !m.is_mining
@@ -357,7 +433,7 @@ const getFanStatus = (m: MinerView) => {
           </span>
 
           <span
-            class="px-1.5 sm:px-2 py-1 rounded-lg text-[12px] font-mono font-bold tabular-nums min-w-[40px] sm:min-w-[48px] text-right"
+            class="px-2 py-1 rounded-lg text-[14px] font-mono font-bold tabular-nums min-w-[46px] text-right"
             :class="m.is_hot
               ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
               : (theme === 'light' ? 'bg-slate-100 text-slate-700' : 'bg-zinc-800/90 text-zinc-300')"
@@ -365,10 +441,10 @@ const getFanStatus = (m: MinerView) => {
             {{ m.max_chip_temp > 0 ? `${m.max_chip_temp.toFixed(0)}°` : '—' }}
           </span>
 
-          <!-- Индикатор вентиляторов (виден и на мобилке) -->
+          <!-- Индикатор вентиляторов -->
           <span
             v-if="getFanStatus(m).status !== 'hidden'"
-            class="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border text-[11px] font-mono font-bold tabular-nums whitespace-nowrap shrink-0"
+            class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[13px] font-mono font-bold tabular-nums whitespace-nowrap shrink-0"
             :class="getFanStatus(m).status === 'ok'
               ? (theme === 'light'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
@@ -382,7 +458,7 @@ const getFanStatus = (m: MinerView) => {
                   : 'bg-zinc-800/80 border-zinc-700 text-zinc-400')"
             :title="getFanStatus(m).tooltip"
           >
-            <svg class="w-3 h-3 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M10.827 16.379a6.082 6.082 0 0 1-8.618-7.002l5.412 1.45a6.082 6.082 0 0 1 7.002-8.618l-1.45 5.412a6.082 6.082 0 0 1 8.618 7.002l-5.412-1.45a6.082 6.082 0 0 1-7.002 8.618l1.45-5.412Z" />
               <circle cx="12" cy="12" r="1" />
             </svg>
@@ -397,7 +473,7 @@ const getFanStatus = (m: MinerView) => {
 <style scoped>
 .miner-row {
   content-visibility: auto;
-  contain-intrinsic-size: 0 50px;
+  contain-intrinsic-size: 0 56px;
 }
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }

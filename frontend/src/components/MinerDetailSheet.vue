@@ -54,6 +54,40 @@ const onKeyDown = (e: KeyboardEvent) => {
 onMounted(() => window.addEventListener('keydown', onKeyDown))
 onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
 
+const cleanModelName = (raw: string): string => {
+  let s = raw.trim()
+  s = s.replace(/PlusPlus/gi, '++').replace(/Plus/gi, '+')
+  s = s.replace(/V[A-Z]\d+$/i, '')
+  s = s.replace(/([a-z0-9])(Pro|XP|Hydro)$/i, '$1 $2')
+  return s.trim()
+}
+
+const hardwareLabel = computed(() => {
+  const m = props.miner
+  if (!m) return ''
+  const makeRaw = (m.make || '').trim()
+  const modelRaw = (m.model || '').trim()
+  const makeLow = makeRaw.toLowerCase()
+  const modelLow = modelRaw.toLowerCase()
+
+  let brand = ''
+  if (makeLow.includes('whatsminer') || makeLow.includes('microbt') || modelLow.includes('whatsminer') || /^m[2356]\d/i.test(modelRaw)) {
+    brand = 'WhatsMiner'
+  } else if (makeLow.includes('antminer') || makeLow.includes('bitmain') || modelLow.includes('antminer') || /^[st]\d{2}/i.test(modelRaw)) {
+    brand = 'Antminer'
+  } else {
+    brand = makeRaw || 'ASIC'
+  }
+
+  let model = modelRaw
+  if (brand && model.toLowerCase().startsWith(brand.toLowerCase())) {
+    model = model.slice(brand.length).trim()
+  }
+  model = cleanModelName(model)
+
+  return model ? `${brand} ${model}` : brand
+})
+
 const formattedUptime = computed(() => {
   const sec = props.miner?.uptime_sec || 0
   if (sec <= 0) return '—'
@@ -125,16 +159,16 @@ const statusMeta = computed(() => {
         <div class="flex items-start justify-between gap-2">
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
-              <h3 class="font-extrabold text-[18px] tracking-tight truncate">{{ miner.worker }}</h3>
-              <span class="px-2.5 py-0.5 rounded-full border text-[11px] font-extrabold" :class="statusMeta.cls">
+              <h3 class="font-extrabold text-[19px] tracking-tight truncate">{{ miner.worker }}</h3>
+              <span class="px-2.5 py-0.5 rounded-full border text-[12px] font-extrabold" :class="statusMeta.cls">
                 {{ statusMeta.label }}
               </span>
             </div>
-            <div class="text-xs mt-1 flex items-center gap-1.5 flex-wrap" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+            <div class="text-[13px] mt-1 flex items-center gap-1.5 flex-wrap" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
               <span v-if="siteName" class="font-bold">{{ siteName }}</span>
               <span v-if="siteName">•</span>
-              <span>{{ miner.make || 'ASIC' }} {{ miner.model || '' }}</span>
-              <span v-if="miner.firmware" class="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-bold">
+              <span>{{ hardwareLabel }}</span>
+              <span v-if="miner.firmware" class="px-1.5 py-0.5 rounded bg-emerald-500/10 text-emerald-500 font-bold text-[12px]">
                 {{ miner.firmware }}
               </span>
             </div>
@@ -146,7 +180,7 @@ const statusMeta = computed(() => {
               :disabled="canPrev === false"
               @click="emit('nav', -1)"
               title="Предыдущий (↑)"
-              class="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-bold disabled:opacity-30"
+              class="w-9 h-9 rounded-full border flex items-center justify-center text-sm font-bold disabled:opacity-30"
               :class="theme === 'light'
                 ? 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
                 : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700'"
@@ -158,7 +192,7 @@ const statusMeta = computed(() => {
               :disabled="canNext === false"
               @click="emit('nav', 1)"
               title="Следующий (↓)"
-              class="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-bold disabled:opacity-30"
+              class="w-9 h-9 rounded-full border flex items-center justify-center text-sm font-bold disabled:opacity-30"
               :class="theme === 'light'
                 ? 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
                 : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700'"
@@ -169,7 +203,7 @@ const statusMeta = computed(() => {
               type="button"
               @click="emit('close')"
               title="Закрыть (Esc)"
-              class="w-8 h-8 rounded-full border flex items-center justify-center text-xs font-bold"
+              class="w-9 h-9 rounded-full border flex items-center justify-center text-sm font-bold"
               :class="theme === 'light'
                 ? 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
                 : 'bg-zinc-800 border-zinc-700 text-zinc-300 hover:bg-zinc-700'"
@@ -182,7 +216,7 @@ const statusMeta = computed(() => {
         <!-- Диагностика ошибки (если оффлайн) -->
         <div
           v-if="!miner.online && miner.last_error"
-          class="p-3 rounded-2xl border text-xs font-mono break-all"
+          class="p-3 rounded-2xl border text-[13px] font-mono break-all"
           :class="theme === 'light'
             ? 'bg-red-50 border-red-200 text-red-800'
             : 'bg-red-950/40 border-red-500/30 text-red-300'"
@@ -192,37 +226,37 @@ const statusMeta = computed(() => {
 
         <!-- Ключевые метрики -->
         <div class="grid grid-cols-2 gap-2.5">
-          <div class="p-3 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
-            <div class="text-[11px] font-bold opacity-60">Хешрейт</div>
-            <div class="text-[16px] font-mono font-extrabold mt-0.5 text-emerald-500">
+          <div class="p-3.5 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
+            <div class="text-[12px] font-bold opacity-60">Хешрейт</div>
+            <div class="text-[18px] font-mono font-extrabold mt-0.5 text-emerald-500">
               {{ miner.online ? `${miner.hashrate_th.toFixed(1)} TH/s` : '0.0 TH/s' }}
             </div>
           </div>
 
-          <div class="p-3 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
-            <div class="text-[11px] font-bold opacity-60">Мощность</div>
-            <div class="text-[16px] font-mono font-extrabold mt-0.5">
+          <div class="p-3.5 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
+            <div class="text-[12px] font-bold opacity-60">Мощность</div>
+            <div class="text-[18px] font-mono font-extrabold mt-0.5">
               {{ miner.online && miner.power_w > 0 ? `${Math.round(miner.power_w)} Вт` : '—' }}
             </div>
           </div>
 
-          <div class="p-3 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
-            <div class="text-[11px] font-bold opacity-60">Эффективность</div>
-            <div class="text-[15px] font-mono font-extrabold mt-0.5">{{ efficiencyJTH }}</div>
+          <div class="p-3.5 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
+            <div class="text-[12px] font-bold opacity-60">Эффективность</div>
+            <div class="text-[17px] font-mono font-extrabold mt-0.5">{{ efficiencyJTH }}</div>
           </div>
 
-          <div class="p-3 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
-            <div class="text-[11px] font-bold opacity-60">Аптайм</div>
-            <div class="text-[15px] font-mono font-extrabold mt-0.5">{{ miner.online ? formattedUptime : '—' }}</div>
+          <div class="p-3.5 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
+            <div class="text-[12px] font-bold opacity-60">Аптайм</div>
+            <div class="text-[17px] font-mono font-extrabold mt-0.5">{{ miner.online ? formattedUptime : '—' }}</div>
           </div>
         </div>
 
         <!-- Температура чипов и статус хешборд -->
         <div class="p-3.5 rounded-2xl border space-y-3" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
           <div class="flex items-center justify-between">
-            <span class="text-xs font-extrabold">Температура чипов</span>
+            <span class="text-[13px] font-extrabold">Температура чипов</span>
             <span
-              class="text-xs font-mono font-extrabold"
+              class="text-[13px] font-mono font-extrabold"
               :class="miner.max_chip_temp >= (hotTemp || 60) ? 'text-amber-500' : 'text-sky-500'"
             >
               {{ miner.online && miner.max_chip_temp > 0
@@ -232,7 +266,7 @@ const statusMeta = computed(() => {
           </div>
 
           <div class="flex items-center justify-between pt-2 border-t" :class="theme === 'light' ? 'border-slate-200' : 'border-zinc-800'">
-            <span class="text-xs font-extrabold">
+            <span class="text-[13px] font-extrabold">
               Хешборды ({{ miner.active_boards || 0 }}/{{ miner.total_boards || 0 }})
             </span>
 
@@ -240,7 +274,7 @@ const statusMeta = computed(() => {
               <span
                 v-for="(alive, idx) in miner.board_statuses"
                 :key="idx"
-                class="px-2.5 py-1 rounded-lg text-[11px] font-mono font-extrabold border"
+                class="px-2.5 py-1 rounded-lg text-[12px] font-mono font-extrabold border"
                 :class="alive
                   ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
                   : 'bg-red-500/15 text-red-500 border-red-500/30'"
@@ -248,7 +282,7 @@ const statusMeta = computed(() => {
                 #{{ idx + 1 }} {{ alive ? 'OK' : 'ERR' }}
               </span>
             </div>
-            <span v-else class="text-xs opacity-50">Нет данных</span>
+            <span v-else class="text-[13px] opacity-50">Нет данных</span>
           </div>
         </div>
 
@@ -258,12 +292,12 @@ const statusMeta = computed(() => {
           class="p-3.5 rounded-2xl border space-y-2"
           :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
         >
-          <div class="text-xs font-extrabold">Вентиляторы ({{ miner.fan_rpms.length }})</div>
+          <div class="text-[13px] font-extrabold">Вентиляторы ({{ miner.fan_rpms.length }})</div>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div
               v-for="(rpm, idx) in miner.fan_rpms"
               :key="idx"
-              class="px-2.5 py-1.5 rounded-xl border flex items-center justify-between text-xs font-mono"
+              class="px-2.5 py-1.5 rounded-xl border flex items-center justify-between text-[13px] font-mono"
               :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#18191d] border-zinc-800'"
             >
               <span class="opacity-60">FAN{{ idx + 1 }}</span>
@@ -273,7 +307,7 @@ const statusMeta = computed(() => {
         </div>
 
         <!-- Сеть и идентификаторы -->
-        <div class="p-3.5 rounded-2xl border space-y-2 text-xs" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
+        <div class="p-3.5 rounded-2xl border space-y-2 text-[13px]" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
           <div class="flex items-center justify-between gap-2">
             <span class="opacity-60 font-bold">IP-адрес</span>
             <button
@@ -285,7 +319,7 @@ const statusMeta = computed(() => {
                 : 'bg-[#18191d] hover:bg-zinc-800 border-zinc-700 text-zinc-200'"
             >
               <span>{{ miner.ip }}</span>
-              <span class="text-[10px] text-emerald-500">{{ copiedField === 'ip' ? '✓' : 'Копировать' }}</span>
+              <span class="text-[11px] text-emerald-500">{{ copiedField === 'ip' ? '✓' : 'Копировать' }}</span>
             </button>
           </div>
 
@@ -300,7 +334,7 @@ const statusMeta = computed(() => {
                 : 'bg-[#18191d] hover:bg-zinc-800 border-zinc-700 text-zinc-200'"
             >
               <span>{{ miner.mac }}</span>
-              <span class="text-[10px] text-emerald-500">{{ copiedField === 'mac' ? '✓' : 'Копировать' }}</span>
+              <span class="text-[11px] text-emerald-500">{{ copiedField === 'mac' ? '✓' : 'Копировать' }}</span>
             </button>
           </div>
 
@@ -314,14 +348,14 @@ const statusMeta = computed(() => {
             <button
               type="button"
               @click="copyText(miner.pool_url || miner.stratum_url || '', 'pool')"
-              class="px-2.5 py-1 rounded-lg border font-mono font-bold text-[11px] transition flex items-center gap-1.5 min-w-0"
+              class="px-2.5 py-1 rounded-lg border font-mono font-bold text-[12px] transition flex items-center gap-1.5 min-w-0"
               :class="theme === 'light'
                 ? 'bg-white hover:bg-slate-100 border-slate-300 text-slate-800'
                 : 'bg-[#18191d] hover:bg-zinc-800 border-zinc-700 text-zinc-200'"
               :title="miner.pool_url || miner.stratum_url"
             >
               <span class="truncate">{{ miner.pool_url || miner.stratum_url }}</span>
-              <span class="text-[10px] text-emerald-500 shrink-0">{{ copiedField === 'pool' ? '✓' : 'Копировать' }}</span>
+              <span class="text-[11px] text-emerald-500 shrink-0">{{ copiedField === 'pool' ? '✓' : 'Копировать' }}</span>
             </button>
           </div>
         </div>
@@ -332,7 +366,7 @@ const statusMeta = computed(() => {
             v-if="miner.online"
             type="button"
             @click="emit('toggle-miner', miner)"
-            class="py-3 rounded-xl text-xs font-extrabold text-white transition"
+            class="py-3 rounded-xl text-[13px] font-extrabold text-white transition"
             :class="miner.is_mining ? 'bg-amber-600 hover:bg-amber-500' : 'bg-emerald-600 hover:bg-emerald-500'"
           >
             {{ miner.is_mining ? '⏸ Пауза майнинга' : '▶ Запустить майнинг' }}
@@ -342,7 +376,7 @@ const statusMeta = computed(() => {
             v-if="miner.online"
             type="button"
             @click="emit('restart-miner', miner)"
-            class="py-3 rounded-xl border text-xs font-extrabold transition"
+            class="py-3 rounded-xl border text-[13px] font-extrabold transition"
             :class="theme === 'light'
               ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800'
               : 'bg-zinc-800 hover:bg-zinc-700 border-zinc-700 text-zinc-200'"
@@ -354,7 +388,7 @@ const statusMeta = computed(() => {
             v-if="!miner.online"
             type="button"
             @click="emit('remove-worker', miner.site_id, miner.ip); emit('close')"
-            class="col-span-2 py-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-xs font-extrabold text-red-500 transition"
+            class="col-span-2 py-3 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-[13px] font-extrabold text-red-500 transition"
           >
             ✕ Удалить из реестра мониторинга
           </button>

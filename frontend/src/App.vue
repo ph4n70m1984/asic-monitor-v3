@@ -2,6 +2,7 @@
 import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
 import { Events, Call } from '@wailsio/runtime'
 import { FarmService } from '../bindings/asic-monitor/internal/service'
+import { formatLocalTime, formatLastSeen } from './utils/time'
 import MinerFlatList from './components/MinerFlatList.vue'
 import type { MinerView, ScanProgress } from './components/SiteAccordion.vue'
 import SiteModal, { SiteConfig } from './components/SiteModal.vue'
@@ -28,6 +29,7 @@ const selectedSiteId = ref<string>('all')
 const searchQuery = ref('')
 const selectedIPs = ref<string[]>([])
 const reconnectingVPN = ref(false)
+const refreshingAll = ref(false)
 
 // Детальная карточка / шторка майнера
 const inspectedMinerIP = ref<string | null>(null)
@@ -181,6 +183,38 @@ const getSitePoolBadge = (site: { miners?: MinerView[] }) => {
   if (sorted.length === 0) return null
   if (sorted.length === 1) return { text: sorted[0][0], warn: false }
   return { text: `⚠ ${sorted.length} пула`, warn: true }
+}
+
+const isSiteStale = (s: { updated_unix?: number; is_stale?: boolean; vpn_label?: string; use_vpn?: boolean; cidr?: string }): boolean => {
+  if (s.is_stale) return true
+  const isAgent = s.vpn_label === 'Агент' || (!s.use_vpn && !s.cidr)
+  if (!isAgent || !s.updated_unix || s.updated_unix <= 0) return false
+  return (Math.floor(Date.now() / 1000) - s.updated_unix) > 180
+}
+
+const getSiteAgeLabel = (s: { updated_unix?: number; is_stale?: boolean }): string => {
+  if (!s.updated_unix || s.updated_unix <= 0) return 'нет данных'
+  return formatLastSeen(s.updated_unix)
+}
+
+const hasStaleSites = computed(() =>
+  (state.value.sites || []).some(isSiteStale)
+)
+
+const handleRefreshAll = async () => {
+  if (refreshingAll.value) return
+  refreshingAll.value = true
+  try {
+    const sites = state.value.sites || []
+    for (const s of sites) {
+      await FarmService.RescanSite(s.id)
+    }
+    applyState(await FarmService.GetDashboardState())
+  } catch (err) {
+    console.error('Ошибка принудительного обновления:', err)
+  } finally {
+    setTimeout(() => { refreshingAll.value = false }, 800)
+  }
 }
 
 const openMinerDetail = (m: MinerView, siteName?: string) => {
@@ -599,7 +633,7 @@ const deleteSite = async (id: string) => {
 
 <template>
   <div
-    class="min-h-screen flex flex-col pb-24 select-none transition-colors text-[14px]"
+    class="min-h-screen flex flex-col pb-24 select-none transition-colors text-[15px]"
     :class="theme === 'light' ? 'bg-[#f4f6f9] text-slate-900' : 'bg-[#121316] text-zinc-100'"
   >
     <!-- Верхняя шапка -->
@@ -693,7 +727,7 @@ const deleteSite = async (id: string) => {
             </svg>
           </div>
           <div class="min-w-0">
-            <div class="font-extrabold text-[14px] leading-tight truncate">
+            <div class="font-extrabold text-[15px] leading-tight truncate">
               {{ installingUpdate ? (updateStatusMsg || 'Загрузка обновления...') : `Доступна новая версия v${updateInfo.latest_version}` }}
             </div>
             <div class="text-xs opacity-80 mt-0.5 truncate">
@@ -711,20 +745,57 @@ const deleteSite = async (id: string) => {
 
     <!-- ВКЛАДКА 1: ФЕРМА -->
     <main v-if="activeTab === 'farm'" class="flex-1 w-full max-w-3xl mx-auto px-3.5 space-y-3">
-      <!-- Сводная карточка -->
+      <!-- Сводная карточка с временем обновления и кнопкой принудительного запроса -->
       <section
         class="rounded-2xl border-2 px-4 py-3 shadow-xs transition-colors"
         :class="theme === 'light' ? 'bg-white border-emerald-200/90' : 'bg-[#1a1b1e] border-emerald-500/30'"
       >
-        <div class="font-extrabold text-[16px]" :class="theme === 'light' ? 'text-slate-900' : 'text-zinc-100'">
-          Все площадки: {{ state.total_count }} ASIC • {{ totalPH }} PH/s
-          <span v-if="state.total_power_kw > 0" class="font-semibold text-[13px] opacity-75">
-            • {{ state.total_power_kw.toFixed(1) }} кВт
-          </span>
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="font-extrabold text-[17px]" :class="theme === 'light' ? 'text-slate-900' : 'text-zinc-100'">
+              Все площадки: {{ state.total_count }} ASIC • {{ totalPH }} PH/s
+              <span v-if="state.total_power_kw > 0" class="font-semibold text-[14px] opacity-75">
+                • {{ state.total_power_kw.toFixed(1) }} кВт
+              </span>
+            </div>
+            <div class="mt-0.5 text-[14px] font-medium" :class="theme === 'light' ? 'text-slate-600' : 'text-zinc-400'">
+              Сбои: {{ state.alarm_count }} | Оффлайн: {{ state.offline_count }} | Горячие: {{ state.hot_count }} | Пауза: {{ state.paused_count }}
+            </div>
+            <div class="mt-1 text-[12px] font-mono opacity-80 flex items-center gap-1.5 flex-wrap">
+              <span>Обновлено: {{ state.updated_at || '--:--:--' }}</span>
+              <span v-if="hasStaleSites" class="text-amber-500 font-bold">
+                • есть устаревшие данные
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            :disabled="refreshingAll || (state.sites || []).length === 0"
+            @click="handleRefreshAll"
+            class="shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-[13px] font-extrabold transition disabled:opacity-40"
+            :class="theme === 'light'
+              ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-300 text-emerald-800'
+              : 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'"
+            title="Принудительно запросить свежие данные со всех площадок"
+          >
+            <svg
+              class="w-4 h-4 shrink-0"
+              :class="{ 'animate-spin': refreshingAll }"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+              <path d="M21 3v5h-5" />
+            </svg>
+            <span>{{ refreshingAll ? 'Опрос...' : 'Обновить' }}</span>
+          </button>
         </div>
-        <div class="mt-0.5 text-[13px] font-medium" :class="theme === 'light' ? 'text-slate-600' : 'text-zinc-400'">
-          Сбои: {{ state.alarm_count }} | Оффлайн: {{ state.offline_count }} | Горячие: {{ state.hot_count }} | Пауза: {{ state.paused_count }}
-        </div>
+
         <div v-if="batchProgress" class="mt-1.5 text-xs font-mono font-bold text-amber-600">
           Выполнение {{ batchProgress.action }}: {{ batchProgress.current }}/{{ batchProgress.total }} ({{ batchProgress.worker }})
         </div>
@@ -733,21 +804,21 @@ const deleteSite = async (id: string) => {
         </div>
       </section>
 
-      <!-- Обзор площадок компактными плитками -->
-      <section v-if="(state.sites || []).length > 1" class="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+      <!-- Обзор площадок компактными плитками (крупный читаемый шрифт) -->
+      <section v-if="(state.sites || []).length > 1" class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         <button
           type="button"
           @click="selectedSiteId = 'all'"
-          class="px-2.5 py-2 rounded-xl border text-left transition min-w-0"
+          class="px-3 py-2.5 rounded-xl border text-left transition min-w-0"
           :class="selectedSiteId === 'all'
             ? (theme === 'light' ? 'bg-emerald-50 border-emerald-500 text-slate-900' : 'bg-emerald-500/15 border-emerald-500 text-zinc-100')
             : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-50' : 'bg-[#1a1b1e] border-zinc-800 hover:bg-zinc-800/70')"
         >
-          <div class="text-[11px] font-bold opacity-70 truncate">Все</div>
-          <div class="mt-0.5 font-extrabold text-[13px] font-mono leading-tight">
+          <div class="text-[13px] font-bold opacity-80 truncate">Все площадки</div>
+          <div class="mt-0.5 font-extrabold text-[15px] font-mono leading-tight">
             {{ state.active_count }}/{{ state.total_count }}
           </div>
-          <div class="text-[10px] font-mono opacity-65 truncate">{{ totalPH }} PH/s</div>
+          <div class="text-[12px] font-mono opacity-75 truncate mt-0.5">{{ totalPH }} PH/s</div>
         </button>
 
         <button
@@ -755,35 +826,47 @@ const deleteSite = async (id: string) => {
           :key="s.id"
           type="button"
           @click="selectedSiteId = s.id"
-          class="px-2.5 py-2 rounded-xl border text-left transition min-w-0"
+          class="px-3 py-2.5 rounded-xl border text-left transition min-w-0"
           :class="selectedSiteId === s.id
             ? (theme === 'light' ? 'bg-emerald-50 border-emerald-500 text-slate-900' : 'bg-emerald-500/15 border-emerald-500 text-zinc-100')
-            : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-50' : 'bg-[#1a1b1e] border-zinc-800 hover:bg-zinc-800/70')"
+            : isSiteStale(s)
+              ? (theme === 'light' ? 'bg-amber-50/60 border-amber-400' : 'bg-amber-950/20 border-amber-500/50')
+              : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-50' : 'bg-[#1a1b1e] border-zinc-800 hover:bg-zinc-800/70')"
         >
-          <div class="flex items-center justify-between gap-1 min-w-0">
-            <div class="flex items-center gap-1 min-w-0">
+          <div class="flex items-center justify-between gap-1.5 min-w-0">
+            <div class="flex items-center gap-1.5 min-w-0">
               <span
-                class="w-1.5 h-1.5 rounded-full shrink-0"
-                :class="s.is_stale ? 'bg-amber-500 animate-pulse' : (s.alarm_count > 0 ? 'bg-red-500' : 'bg-emerald-500')"
+                class="w-2 h-2 rounded-full shrink-0"
+                :class="isSiteStale(s) ? 'bg-amber-500 animate-pulse' : (s.alarm_count > 0 ? 'bg-red-500' : 'bg-emerald-500')"
               />
-              <span class="text-[11px] font-extrabold truncate">{{ s.name }}</span>
+              <span class="text-[13px] font-extrabold truncate">{{ s.name }}</span>
             </div>
-            <span v-if="s.offline_count > 0" class="text-[9px] font-bold text-red-400 shrink-0">{{ s.offline_count }}</span>
+            <span v-if="s.offline_count > 0" class="text-[11px] font-bold text-red-400 shrink-0">{{ s.offline_count }} off</span>
           </div>
 
-          <div class="mt-0.5 font-extrabold text-[13px] font-mono leading-tight truncate">
+          <div class="mt-0.5 font-extrabold text-[15px] font-mono leading-tight truncate">
             {{ s.active_count }}/{{ s.total_count }}
-            <span class="text-[10px] font-semibold opacity-65">{{ s.total_ph.toFixed(1) }}</span>
+            <span class="text-[12px] font-semibold opacity-70">{{ s.total_ph.toFixed(1) }}</span>
           </div>
 
           <div
             v-if="getSitePoolBadge(s)"
-            class="text-[10px] font-mono truncate leading-tight mt-0.5"
+            class="text-[12px] font-mono truncate leading-tight mt-0.5"
             :class="getSitePoolBadge(s)?.warn
               ? (theme === 'light' ? 'text-amber-700 font-bold' : 'text-amber-400 font-bold')
-              : (theme === 'light' ? 'text-cyan-700' : 'text-cyan-300/80')"
+              : (theme === 'light' ? 'text-cyan-700' : 'text-cyan-300/90')"
           >
             {{ getSitePoolBadge(s)?.text }}
+          </div>
+
+          <div
+            v-if="s.updated_unix && s.updated_unix > 0"
+            class="text-[11px] font-mono truncate leading-tight mt-0.5"
+            :class="isSiteStale(s)
+              ? 'text-amber-500 font-bold'
+              : (theme === 'light' ? 'text-slate-500' : 'text-zinc-400')"
+          >
+            {{ isSiteStale(s) ? `⚠ ${getSiteAgeLabel(s)}` : formatLocalTime(s.updated_unix) }}
           </div>
         </button>
       </section>
@@ -795,7 +878,7 @@ const deleteSite = async (id: string) => {
             v-model="searchQuery"
             type="text"
             placeholder="Поиск по воркеру, IP или модели..."
-            class="w-full px-3.5 py-2 rounded-xl border text-xs font-medium"
+            class="w-full px-3.5 py-2.5 rounded-xl border text-[14px] font-medium"
             :class="theme === 'light'
               ? 'bg-white border-slate-200 text-slate-900 placeholder:text-slate-400'
               : 'bg-[#1a1b1e] border-zinc-800 text-zinc-100 placeholder:text-zinc-500'"
@@ -804,7 +887,7 @@ const deleteSite = async (id: string) => {
             v-if="searchQuery"
             type="button"
             @click="searchQuery = ''"
-            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs opacity-60 hover:opacity-100 px-1"
+            class="absolute right-2.5 top-1/2 -translate-y-1/2 text-sm opacity-60 hover:opacity-100 px-1"
           >
             ✕
           </button>
@@ -813,7 +896,7 @@ const deleteSite = async (id: string) => {
         <div class="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
           <button
             @click="filter = 'all'"
-            class="px-3.5 py-1.5 rounded-full border text-[12px] font-extrabold whitespace-nowrap transition"
+            class="px-3.5 py-2 rounded-full border text-[13px] font-extrabold whitespace-nowrap transition"
             :class="filter === 'all'
               ? (theme === 'light' ? 'bg-emerald-50 text-emerald-800 border-emerald-500' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500')
               : (theme === 'light' ? 'bg-white text-slate-700 border-slate-200' : 'bg-[#1a1b1e] text-zinc-300 border-zinc-800')"
@@ -823,7 +906,7 @@ const deleteSite = async (id: string) => {
 
           <button
             @click="filter = 'offline'"
-            class="px-3.5 py-1.5 rounded-full border text-[12px] font-extrabold whitespace-nowrap transition"
+            class="px-3.5 py-2 rounded-full border text-[13px] font-extrabold whitespace-nowrap transition"
             :class="filter === 'offline'
               ? (theme === 'light' ? 'bg-red-100 text-red-900 border-red-500' : 'bg-red-500/25 text-red-200 border-red-500')
               : (theme === 'light' ? 'bg-white text-slate-700 border-slate-200' : 'bg-[#1a1b1e] text-zinc-300 border-zinc-800')"
@@ -833,7 +916,7 @@ const deleteSite = async (id: string) => {
 
           <button
             @click="filter = 'alarm'"
-            class="px-3.5 py-1.5 rounded-full border text-[12px] font-extrabold whitespace-nowrap transition"
+            class="px-3.5 py-2 rounded-full border text-[13px] font-extrabold whitespace-nowrap transition"
             :class="filter === 'alarm'
               ? (theme === 'light' ? 'bg-red-50 text-red-700 border-red-400' : 'bg-red-500/20 text-red-300 border-red-500')
               : (theme === 'light' ? 'bg-white text-slate-700 border-slate-200' : 'bg-[#1a1b1e] text-zinc-300 border-zinc-800')"
@@ -843,7 +926,7 @@ const deleteSite = async (id: string) => {
 
           <button
             @click="filter = 'hot'"
-            class="px-3.5 py-1.5 rounded-full border text-[12px] font-extrabold whitespace-nowrap transition"
+            class="px-3.5 py-2 rounded-full border text-[13px] font-extrabold whitespace-nowrap transition"
             :class="filter === 'hot'
               ? (theme === 'light' ? 'bg-amber-100 text-amber-900 border-amber-400' : 'bg-amber-500/25 text-amber-200 border-amber-500')
               : (theme === 'light' ? 'bg-amber-50/80 text-amber-900 border-amber-200' : 'bg-[#1a1b1e] text-amber-300 border-zinc-800')"
@@ -853,7 +936,7 @@ const deleteSite = async (id: string) => {
 
           <button
             @click="filter = 'paused'"
-            class="px-3.5 py-1.5 rounded-full border text-[12px] font-extrabold whitespace-nowrap transition"
+            class="px-3.5 py-2 rounded-full border text-[13px] font-extrabold whitespace-nowrap transition"
             :class="filter === 'paused'
               ? (theme === 'light' ? 'bg-slate-200 text-slate-900 border-slate-400' : 'bg-zinc-700 text-white border-zinc-500')
               : (theme === 'light' ? 'bg-white text-slate-700 border-slate-200' : 'bg-[#1a1b1e] text-zinc-300 border-zinc-800')"
@@ -866,7 +949,7 @@ const deleteSite = async (id: string) => {
       <!-- Быстрые действия по выбранной площадке -->
       <div
         v-if="selectedSite"
-        class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs"
+        class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-[13px]"
         :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
       >
         <span class="font-extrabold truncate">{{ selectedSite.name }}</span>
@@ -874,7 +957,7 @@ const deleteSite = async (id: string) => {
           <button
             type="button"
             @click="handleRescanSite(selectedSite.id)"
-            class="px-2.5 py-1 rounded-lg border font-bold"
+            class="px-2.5 py-1.5 rounded-lg border font-bold"
             :class="theme === 'light' ? 'bg-slate-50 border-slate-300' : 'bg-zinc-800 border-zinc-700'"
           >
             ↻ Обновить
@@ -882,14 +965,14 @@ const deleteSite = async (id: string) => {
           <button
             type="button"
             @click="handleSiteBatchAction(selectedSite.id, selectedSite.name, 'resume')"
-            class="px-2.5 py-1 rounded-lg bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 font-bold"
+            class="px-2.5 py-1.5 rounded-lg bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 font-bold"
           >
             ▶ Все
           </button>
           <button
             type="button"
             @click="handleSiteBatchAction(selectedSite.id, selectedSite.name, 'pause')"
-            class="px-2.5 py-1 rounded-lg bg-red-600/20 text-red-400 border border-red-500/30 font-bold"
+            class="px-2.5 py-1.5 rounded-lg bg-red-600/20 text-red-400 border border-red-500/30 font-bold"
           >
             ⏸ Все
           </button>
@@ -903,7 +986,7 @@ const deleteSite = async (id: string) => {
         :class="theme === 'light' ? 'border-slate-300 bg-white' : 'border-zinc-800 bg-[#1a1b1e]'"
       >
         <div class="text-base font-bold">Площадки ещё не добавлены</div>
-        <p class="text-[13px]" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+        <p class="text-[14px]" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
           Добавьте подсеть ASIC или настройте WireGuard VPN во вкладке «Площадки»
         </p>
         <div class="flex justify-center gap-2.5">
@@ -992,7 +1075,7 @@ const deleteSite = async (id: string) => {
         ? 'bg-white/95 border-slate-300 backdrop-blur-xs'
         : 'bg-[#1e2025]/95 border-zinc-700 backdrop-blur-xs'"
     >
-      <div class="flex items-center gap-2 text-xs font-extrabold">
+      <div class="flex items-center gap-2 text-[13px] font-extrabold">
         <span>Выбрано: {{ selectedIPs.length }}</span>
         <button type="button" @click="selectedIPs = []" class="opacity-60 hover:opacity-100 underline">Сброс</button>
       </div>
