@@ -2,6 +2,15 @@
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import type { MinerView } from './SiteAccordion.vue'
 
+interface CommandStatusEvent {
+  site_id: string
+  command_id: string
+  ip: string
+  action: string
+  status: 'queued' | 'sent' | 'ok' | 'error'
+  error?: string
+}
+
 const props = defineProps<{
   miner: MinerView | null
   siteName?: string
@@ -9,6 +18,7 @@ const props = defineProps<{
   hotTemp?: number
   canPrev?: boolean
   canNext?: boolean
+  commandStatus?: CommandStatusEvent | null
 }>()
 
 const emit = defineEmits<{
@@ -104,6 +114,16 @@ const efficiencyJTH = computed(() => {
   if (!m || !m.online || m.hashrate_th <= 0.1 || m.power_w <= 0) return '—'
   return `${(m.power_w / m.hashrate_th).toFixed(1)} J/TH`
 })
+
+const formatActionLabel = (action: string): string => {
+  switch (action) {
+    case 'pause': return 'Пауза'
+    case 'resume': return 'Старт'
+    case 'restart': return 'Ребут'
+    case 'set_pools': return 'Смена пулов'
+    default: return action
+  }
+}
 
 const statusMeta = computed(() => {
   const m = props.miner
@@ -358,6 +378,29 @@ const statusMeta = computed(() => {
               <span class="text-[11px] text-emerald-500 shrink-0">{{ copiedField === 'pool' ? '✓' : 'Копировать' }}</span>
             </button>
           </div>
+        </div>
+
+        <!-- Статус доставки последней команды для этого ASIC -->
+        <div
+          v-if="commandStatus"
+          class="px-3.5 py-2.5 rounded-2xl border text-[13px] font-bold flex items-center gap-2"
+          :class="commandStatus.status === 'ok'
+            ? (theme === 'light' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300')
+            : commandStatus.status === 'error'
+              ? (theme === 'light' ? 'bg-red-50 border-red-300 text-red-900' : 'bg-red-500/15 border-red-500/40 text-red-300')
+              : (theme === 'light' ? 'bg-sky-50 border-sky-300 text-sky-900' : 'bg-sky-500/15 border-sky-500/40 text-sky-300')"
+        >
+          <span v-if="commandStatus.status === 'queued'">⏳</span>
+          <span v-else-if="commandStatus.status === 'sent'">📤</span>
+          <span v-else-if="commandStatus.status === 'ok'">✅</span>
+          <span v-else>❌</span>
+          <span class="min-w-0 break-words">
+            {{ formatActionLabel(commandStatus.action) }}:
+            <template v-if="commandStatus.status === 'queued'">в очереди на сервере</template>
+            <template v-else-if="commandStatus.status === 'sent'">отправлено агенту</template>
+            <template v-else-if="commandStatus.status === 'ok'">подтверждено (OK)</template>
+            <template v-else>ошибка — {{ commandStatus.error || 'не удалось выполнить' }}</template>
+          </span>
         </div>
 
         <!-- Кнопки управления -->

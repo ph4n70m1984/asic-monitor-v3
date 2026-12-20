@@ -312,6 +312,12 @@ func (s *FarmService) GetDashboardState() DashboardState {
 			stale, reason := evaluateAgentStaleness(group.UpdatedUnix, nowUnix)
 			group.IsStale = stale
 			group.StaleReason = reason
+			if wl, ok := s.wlState[site.ID]; ok {
+				group.WhitelistCheckEnabled = wl.CheckEnabled
+				group.WhitelistActive = wl.Active
+				group.WhitelistCheckedUnix = wl.CheckedUnix
+				group.WhitelistDetail = wl.Detail
+			}
 			staleChecks = append(staleChecks, pendingStaleAlert{
 				siteID:  site.ID,
 				name:    site.Name,

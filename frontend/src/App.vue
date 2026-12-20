@@ -22,6 +22,15 @@ import type {
   UpdateCheckResult
 } from './types/farm'
 
+export interface CommandStatusEvent {
+  site_id: string
+  command_id: string
+  ip: string
+  action: string
+  status: 'queued' | 'sent' | 'ok' | 'error'
+  error?: string
+}
+
 const WL_NOTIFY_STORAGE_KEY = 'asic_notify_wl'
 
 const loadNotifyWhitelistPref = (): boolean => {
@@ -63,6 +72,11 @@ const installingUpdate = ref(false)
 const updateStatusMsg = ref('')
 const updateErrorMsg = ref('')
 const testPushMsg = ref('')
+
+// Статусы доставки команд (queued -> sent -> ok / error)
+const commandStatuses = ref<Record<string, CommandStatusEvent>>({})
+const cmdToast = ref<CommandStatusEvent | null>(null)
+let cmdToastTimer: ReturnType<typeof setTimeout> | null = null
 
 const toggleTheme = () => {
   theme.value = theme.value === 'dark' ? 'light' : 'dark'
@@ -128,6 +142,7 @@ let unsubBatch: (() => void) | null = null
 let unsubScan: (() => void) | null = null
 let unsubUpdate: (() => void) | null = null
 let unsubPush: (() => void) | null = null
+let unsubCmdStatus: (() => void) | null = null
 let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null
 let periodicUpdateTimer: ReturnType<typeof setInterval> | null = null
 let lastDutySummary = ''
@@ -300,6 +315,41 @@ const handleNavMiner = (delta: -1 | 1) => {
   const site = (state.value.sites || []).find(s => s.id === next.site_id)
   inspectedMinerIP.value = next.ip
   inspectedMinerSite.value = site?.name || ''
+}
+
+const formatActionLabel = (action: string): string => {
+  switch (action) {
+    case 'pause': return 'Пауза'
+    case 'resume': return 'Старт'
+    case 'restart': return 'Ребут'
+    case 'set_pools': return 'Смена пулов'
+    default: return action
+  }
+}
+
+const handleCommandStatus = (raw: any) => {
+  const ev = (Array.isArray(raw) ? raw[0] : raw) as CommandStatusEvent | undefined
+  if (!ev || !ev.ip || !ev.status) return
+
+  commandStatuses.value = {
+    ...commandStatuses.value,
+    [ev.ip]: ev
+  }
+  cmdToast.value = ev
+
+  if (cmdToastTimer) clearTimeout(cmdToastTimer)
+  if (ev.status === 'ok' || ev.status === 'error') {
+    cmdToastTimer = setTimeout(() => {
+      if (cmdToast.value?.command_id === ev.command_id) {
+        cmdToast.value = null
+      }
+      if (commandStatuses.value[ev.ip]?.command_id === ev.command_id) {
+        const next = { ...commandStatuses.value }
+        delete next[ev.ip]
+        commandStatuses.value = next
+      }
+    }, ev.status === 'error' ? 7000 : 4000)
+  }
 }
 
 const syncAndroidDutyService = (enabled: boolean) => {
@@ -537,6 +587,9 @@ onMounted(async () => {
   unsubPush = Events.On('app:push_notification', (ev: any) => {
     sendNativePush(ev?.data !== undefined ? ev.data : ev)
   })
+  unsubCmdStatus = Events.On('farm:command_status', (ev: any) => {
+    handleCommandStatus(ev?.data !== undefined ? ev.data : ev)
+  })
 
   // Автоматическая тихая проверка обновлений при запуске и каждые 6 часов
   startupUpdateTimer = setTimeout(() => {
@@ -551,11 +604,13 @@ onMounted(async () => {
 onUnmounted(() => {
   if (startupUpdateTimer) clearTimeout(startupUpdateTimer)
   if (periodicUpdateTimer) clearInterval(periodicUpdateTimer)
+  if (cmdToastTimer) clearTimeout(cmdToastTimer)
   unsubState?.()
   unsubBatch?.()
   unsubScan?.()
   unsubUpdate?.()
   unsubPush?.()
+  unsubCmdStatus?.()
 })
 
 const totalPH = computed(() => ((state.value.total_hash_th || 0) / 1000).toFixed(2))
@@ -1285,6 +1340,36 @@ const deleteSite = async (id: string) => {
       @config-imported="loadInitial()"
     />
 
+    <!-- Тост статуса доставки команды (queued -> sent -> ok / error) -->
+    <div
+      v-if="cmdToast"
+      class="fixed inset-x-3 z-40 max-w-md mx-auto rounded-2xl border px-3.5 py-2.5 shadow-xl flex items-center justify-between gap-2 text-[13px] font-bold transition-all"
+      :class="[
+        selectedIPs.length > 0 && activeTab === 'farm' ? 'bottom-[7.5rem]' : 'bottom-16',
+        cmdToast.status === 'ok'
+          ? (theme === 'light' ? 'bg-emerald-50 border-emerald-400 text-emerald-900' : 'bg-emerald-950/95 border-emerald-500/50 text-emerald-200')
+          : cmdToast.status === 'error'
+            ? (theme === 'light' ? 'bg-red-50 border-red-400 text-red-900' : 'bg-red-950/95 border-red-500/50 text-red-200')
+            : (theme === 'light' ? 'bg-white border-slate-300 text-slate-900' : 'bg-[#1e2025] border-zinc-700 text-zinc-100')
+      ]"
+    >
+      <div class="min-w-0 truncate">
+        <span v-if="cmdToast.status === 'queued'">⏳ В очереди: </span>
+        <span v-else-if="cmdToast.status === 'sent'">📤 Отправлено агенту: </span>
+        <span v-else-if="cmdToast.status === 'ok'">✅ Выполнено: </span>
+        <span v-else>❌ Ошибка: </span>
+        <span>{{ formatActionLabel(cmdToast.action) }} → {{ cmdToast.ip }}</span>
+        <span v-if="cmdToast.error" class="font-normal opacity-85"> ({{ cmdToast.error }})</span>
+      </div>
+      <button
+        type="button"
+        @click="cmdToast = null"
+        class="shrink-0 opacity-60 hover:opacity-100 px-1 text-xs font-extrabold"
+      >
+        ✕
+      </button>
+    </div>
+
     <!-- Плавающая панель массовых действий при выделении чекбоксами -->
     <div
       v-if="selectedIPs.length > 0 && activeTab === 'farm'"
@@ -1495,6 +1580,7 @@ const deleteSite = async (id: string) => {
       :hot-temp="state.thresholds?.hot_temp_c"
       :can-prev="flatVisibleMiners.length > 1"
       :can-next="flatVisibleMiners.length > 1"
+      :command-status="inspectedMiner ? (commandStatuses[inspectedMiner.ip] || null) : null"
       @close="inspectedMinerIP = null"
       @nav="handleNavMiner"
       @toggle-miner="handleToggleMiner"
