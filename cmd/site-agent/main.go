@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net"
@@ -35,6 +36,53 @@ type PushPayload struct {
 type PushResponse struct {
 	OK       bool             `json:"ok"`
 	Commands []PendingCommand `json:"commands"`
+}
+
+type CommandAckRequest struct {
+	ID     string `json:"id"`
+	Status string `json:"status"` // ok | error
+	Error  string `json:"error,omitempty"`
+}
+
+func sendCommandAck(client *http.Client, serverURL, siteTag, apiKey, cmdID string, execErr error) {
+	if cmdID == "" {
+		return
+	}
+
+	ack := CommandAckRequest{
+		ID:     cmdID,
+		Status: "ok",
+	}
+	if execErr != nil {
+		ack.Status = "error"
+		ack.Error = execErr.Error()
+	}
+
+	payload, err := json.Marshal(ack)
+	if err != nil {
+		log.Printf("[ack] ошибка маршалинга JSON id=%s: %v", cmdID, err)
+		return
+	}
+
+	url := fmt.Sprintf("%s/api/v1/agent/sites/%s/ack", serverURL, siteTag)
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(payload))
+	if err != nil {
+		log.Printf("[ack] ошибка создания запроса id=%s: %v", cmdID, err)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-API-Key", apiKey)
+
+	resp, err := client.Do(req)
+	if err != nil {
+		log.Printf("[ack] ошибка отправки id=%s status=%s: %v", cmdID, ack.Status, err)
+		return
+	}
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("[ack] relay вернул HTTP %d для id=%s status=%s", resp.StatusCode, cmdID, ack.Status)
+	}
 }
 
 func main() {
@@ -155,6 +203,7 @@ func main() {
 								startAct := time.Now()
 								if err := engine.SetPools(cmd.IP, user, pass, makeName, firmware, cmd.Pools); err != nil {
 									log.Printf("[cmd] FAIL id=%s action=set_pools ip=%s dur=%v err=%v", cmd.ID, cmd.IP, time.Since(startAct), err)
+									sendCommandAck(httpClient, serverURL, siteTag, apiKey, cmd.ID, err)
 									continue
 								}
 								log.Printf("[cmd] OK id=%s action=set_pools ip=%s slots=%d dur=%v", cmd.ID, cmd.IP, len(cmd.Pools), time.Since(startAct))
@@ -165,9 +214,13 @@ func main() {
 									startRst := time.Now()
 									if err := engine.ExecuteAction(cmd.IP, user, pass, makeName, firmware, "restart"); err != nil {
 										log.Printf("[cmd:restart] FAIL (after set_pools) id=%s ip=%s dur=%v err=%v", cmd.ID, cmd.IP, time.Since(startRst), err)
+										sendCommandAck(httpClient, serverURL, siteTag, apiKey, cmd.ID, fmt.Errorf("пулы обновлены, но ошибка перезагрузки: %w", err))
 									} else {
 										log.Printf("[cmd:restart] OK (after set_pools) id=%s ip=%s dur=%v", cmd.ID, cmd.IP, time.Since(startRst))
+										sendCommandAck(httpClient, serverURL, siteTag, apiKey, cmd.ID, nil)
 									}
+								} else {
+									sendCommandAck(httpClient, serverURL, siteTag, apiKey, cmd.ID, nil)
 								}
 								continue
 							}
@@ -178,13 +231,15 @@ func main() {
 								tag, cmd.ID, cmd.IP, found, online, isMining, hashTH, makeName, firmware, apiVer, user, pass != "")
 
 							startAct := time.Now()
-							if err := engine.ExecuteAction(cmd.IP, user, pass, makeName, firmware, cmd.Action); err != nil {
+							execErr := engine.ExecuteAction(cmd.IP, user, pass, makeName, firmware, cmd.Action)
+							if execErr != nil {
 								log.Printf("[%s] FAIL id=%s ip=%s make=%q fw=%q api=%q dur=%v err=%v",
-									tag, cmd.ID, cmd.IP, makeName, firmware, apiVer, time.Since(startAct), err)
+									tag, cmd.ID, cmd.IP, makeName, firmware, apiVer, time.Since(startAct), execErr)
 							} else {
 								log.Printf("[%s] OK id=%s ip=%s make=%q fw=%q api=%q dur=%v",
 									tag, cmd.ID, cmd.IP, makeName, firmware, apiVer, time.Since(startAct))
 							}
+							sendCommandAck(httpClient, serverURL, siteTag, apiKey, cmd.ID, execErr)
 						}
 					}
 				}

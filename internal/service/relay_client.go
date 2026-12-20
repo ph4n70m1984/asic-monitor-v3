@@ -30,6 +30,23 @@ type relayCommandRequest struct {
 	Restart bool        `json:"restart,omitempty"` // перезагрузка после смены пулов
 }
 
+type relayCommandResponse struct {
+	OK        bool   `json:"ok"`
+	CommandID string `json:"command_id"`
+	Status    string `json:"status"`
+}
+
+type relayCommandStatus struct {
+	ID          string `json:"id"`
+	SiteTag     string `json:"site_tag"`
+	IP          string `json:"ip"`
+	Action      string `json:"action"`
+	Status      string `json:"status"` // queued | sent | ok | error
+	Error       string `json:"error,omitempty"`
+	CreatedUnix int64  `json:"created_unix"`
+	UpdatedUnix int64  `json:"updated_unix"`
+}
+
 func (s *FarmService) pollSiteFromRelay(site SiteConfig) {
 	serverURL := strings.TrimRight(strings.TrimSpace(site.ServerURL), "/")
 	siteTag := strings.TrimSpace(site.SiteTag)
@@ -250,6 +267,75 @@ func (s *FarmService) sendRelayPayload(site SiteConfig, reqBody relayCommandRequ
 		return fmt.Errorf("relay HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
+	var cmdResp relayCommandResponse
+	if json.Unmarshal(body, &cmdResp) == nil && cmdResp.CommandID != "" {
+		s.addLog(fmt.Sprintf("[%s] Команда %s -> %s в очереди (%s)", site.Name, reqBody.Action, reqBody.IP, cmdResp.CommandID))
+		go s.waitRelayCommandAck(site, cmdResp.CommandID, reqBody.Action, reqBody.IP)
+		return nil
+	}
+
 	s.addLog(fmt.Sprintf("[%s] Команда %s -> %s отправлена через Relay API", site.Name, reqBody.Action, reqBody.IP))
 	return nil
+}
+
+func (s *FarmService) waitRelayCommandAck(site SiteConfig, cmdID, action, ip string) {
+	serverURL := strings.TrimRight(strings.TrimSpace(site.ServerURL), "/")
+	siteTag := strings.TrimSpace(site.SiteTag)
+	apiKey := strings.TrimSpace(site.APIKey)
+	url := fmt.Sprintf("%s/api/v1/client/sites/%s/commands/%s", serverURL, siteTag, cmdID)
+
+	client := &http.Client{Timeout: 6 * time.Second}
+	deadline := time.Now().Add(45 * time.Second)
+	lastStatus := "queued"
+
+	for time.Now().Before(deadline) {
+		time.Sleep(1500 * time.Millisecond)
+
+		req, err := http.NewRequest(http.MethodGet, url, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("X-API-Key", apiKey)
+
+		resp, err := client.Do(req)
+		if err != nil {
+			continue
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+		_ = resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			continue
+		}
+
+		var st relayCommandStatus
+		if json.Unmarshal(body, &st) != nil {
+			continue
+		}
+
+		if st.Status != lastStatus {
+			lastStatus = st.Status
+			if s.app != nil {
+				s.app.Event.Emit("farm:command_status", map[string]any{
+					"site_id":    site.ID,
+					"command_id": cmdID,
+					"ip":         ip,
+					"action":     action,
+					"status":     st.Status,
+					"error":      st.Error,
+				})
+			}
+		}
+
+		switch st.Status {
+		case "ok":
+			s.addLog(fmt.Sprintf("[%s] Команда %s -> %s подтверждена агентом (OK)", site.Name, action, ip))
+			return
+		case "error":
+			s.addLog(fmt.Sprintf("[%s] Ошибка выполнения %s -> %s на агенте: %s", site.Name, action, ip, st.Error))
+			return
+		}
+	}
+
+	s.addLog(fmt.Sprintf("[%s] Таймаут подтверждения команды %s -> %s (последний статус: %s)", site.Name, action, ip, lastStatus))
 }

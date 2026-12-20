@@ -17,12 +17,31 @@ import (
 	"time"
 )
 
+const cmdStatusTTLSec int64 = 600 // хранить статусы выполненных команд 10 минут
+
 type PendingCommand struct {
 	ID      string          `json:"id"`
 	IP      string          `json:"ip"`
 	Action  string          `json:"action"`            // pause | resume | restart | set_pools
 	Pools   json.RawMessage `json:"pools,omitempty"`   // массив пулов для set_pools
 	Restart bool            `json:"restart,omitempty"` // перезагрузка после смены пулов
+}
+
+type CommandStatus struct {
+	ID          string `json:"id"`
+	SiteTag     string `json:"site_tag"`
+	IP          string `json:"ip"`
+	Action      string `json:"action"`
+	Status      string `json:"status"` // queued | sent | ok | error
+	Error       string `json:"error,omitempty"`
+	CreatedUnix int64  `json:"created_unix"`
+	UpdatedUnix int64  `json:"updated_unix"`
+}
+
+type CommandAckRequest struct {
+	ID     string `json:"id"`
+	Status string `json:"status"` // ok | error
+	Error  string `json:"error,omitempty"`
 }
 
 type PushPayload struct {
@@ -70,6 +89,7 @@ type siteState struct {
 	updatedUnix           int64
 	miners                []json.RawMessage
 	commands              []PendingCommand
+	cmdStatuses           map[string]*CommandStatus
 	whitelistCheckEnabled bool
 	whitelistActive       bool
 	whitelistCheckedUnix  int64
@@ -123,6 +143,7 @@ func (s *RelayServer) loadSnapshots() {
 		s.sites[tag] = &siteState{
 			updatedUnix:           snap.UpdatedUnix,
 			miners:                snap.Miners,
+			cmdStatuses:           make(map[string]*CommandStatus),
 			whitelistCheckEnabled: snap.WhitelistCheckEnabled,
 			whitelistActive:       snap.WhitelistActive,
 			whitelistCheckedUnix:  snap.WhitelistCheckedUnix,
@@ -244,18 +265,23 @@ func (s *RelayServer) startKeysWatcher(interval time.Duration) {
 	}()
 }
 
-// Фоновый пульс для диагностики зависаний / утечек горутин
+// Фоновый пульс для диагностики зависаний / утечек горутин и очистки старых статусов команд
 func (s *RelayServer) startHeartbeat(interval time.Duration) {
 	go func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for range ticker.C {
 			lockStart := time.Now()
-			s.mu.RLock()
+			s.mu.Lock()
 			wait := time.Since(lockStart)
 			var parts []string
 			now := time.Now().Unix()
 			for tag, st := range s.sites {
+				for id, cs := range st.cmdStatuses {
+					if now-cs.UpdatedUnix > cmdStatusTTLSec {
+						delete(st.cmdStatuses, id)
+					}
+				}
 				age := int64(-1)
 				if st.updatedUnix > 0 {
 					age = now - st.updatedUnix
@@ -270,8 +296,8 @@ func (s *RelayServer) startHeartbeat(interval time.Duration) {
 				}
 				parts = append(parts, tag+":{miners="+itoa(len(st.miners))+",cmds="+itoa(len(st.commands))+",age="+i64toa(age)+"s"+wl+"}")
 			}
-			s.mu.RUnlock()
-			log.Printf("hb: goroutines=%d rlock_wait=%v sites=[%s]", runtime.NumGoroutine(), wait, strings.Join(parts, " "))
+			s.mu.Unlock()
+			log.Printf("hb: goroutines=%d lock_wait=%v sites=[%s]", runtime.NumGoroutine(), wait, strings.Join(parts, " "))
 		}
 	}()
 }
@@ -328,8 +354,13 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 	lockWait := time.Since(lockStart)
 	st, ok := s.sites[siteTag]
 	if !ok {
-		st = &siteState{}
+		st = &siteState{
+			cmdStatuses: make(map[string]*CommandStatus),
+		}
 		s.sites[siteTag] = st
+	}
+	if st.cmdStatuses == nil {
+		st.cmdStatuses = make(map[string]*CommandStatus)
 	}
 	st.updatedUnix = now
 	st.miners = payload.Miners
@@ -340,6 +371,22 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 
 	cmds := st.commands
 	st.commands = nil
+	for _, c := range cmds {
+		if cs, exists := st.cmdStatuses[c.ID]; exists {
+			cs.Status = "sent"
+			cs.UpdatedUnix = now
+		} else {
+			st.cmdStatuses[c.ID] = &CommandStatus{
+				ID:          c.ID,
+				SiteTag:     siteTag,
+				IP:          c.IP,
+				Action:      c.Action,
+				Status:      "sent",
+				CreatedUnix: now,
+				UpdatedUnix: now,
+			}
+		}
+	}
 	s.mu.Unlock()
 
 	if lockWait > 20*time.Millisecond {
@@ -352,7 +399,7 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 		cmds = []PendingCommand{}
 	} else {
 		for _, c := range cmds {
-			log.Printf("push: DISPATCH site=%s id=%s action=%s ip=%s restart=%v", siteTag, c.ID, c.Action, c.IP, c.Restart)
+			log.Printf("push: DISPATCH site=%s id=%s action=%s ip=%s restart=%v status=sent", siteTag, c.ID, c.Action, c.IP, c.Restart)
 		}
 	}
 
@@ -364,8 +411,82 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// POST /api/v1/agent/sites/{site_tag}/ack
+func (s *RelayServer) handleAgentSites(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/agent/sites/")
+	path = strings.Trim(path, "/")
+	parts := strings.Split(path, "/")
+	if len(parts) != 2 || parts[1] != "ack" {
+		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "not found"})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+
+	siteTag := strings.TrimSpace(parts[0])
+	apiKey := strings.TrimSpace(r.Header.Get("X-API-Key"))
+	if siteTag == "" || !s.isValidKey(siteTag, apiKey) {
+		log.Printf("ack: UNAUTH from=%s site=%q", r.RemoteAddr, siteTag)
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		return
+	}
+
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "failed to read body"})
+		return
+	}
+
+	var req CommandAckRequest
+	if err := json.Unmarshal(rawBody, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid json"})
+		return
+	}
+
+	cmdID := strings.TrimSpace(req.ID)
+	status := strings.ToLower(strings.TrimSpace(req.Status))
+	if cmdID == "" || (status != "ok" && status != "error") {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid id or status (ok|error)"})
+		return
+	}
+
+	now := time.Now().Unix()
+	s.mu.Lock()
+	st, ok := s.sites[siteTag]
+	if !ok {
+		st = &siteState{
+			cmdStatuses: make(map[string]*CommandStatus),
+		}
+		s.sites[siteTag] = st
+	}
+	if st.cmdStatuses == nil {
+		st.cmdStatuses = make(map[string]*CommandStatus)
+	}
+	if cs, exists := st.cmdStatuses[cmdID]; exists {
+		cs.Status = status
+		cs.Error = strings.TrimSpace(req.Error)
+		cs.UpdatedUnix = now
+	} else {
+		st.cmdStatuses[cmdID] = &CommandStatus{
+			ID:          cmdID,
+			SiteTag:     siteTag,
+			Status:      status,
+			Error:       strings.TrimSpace(req.Error),
+			CreatedUnix: now,
+			UpdatedUnix: now,
+		}
+	}
+	s.mu.Unlock()
+
+	log.Printf("ack: site=%s id=%s status=%s err=%q", siteTag, cmdID, status, strings.TrimSpace(req.Error))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
 // GET  /api/v1/client/sites/{site_tag}
 // POST /api/v1/client/sites/{site_tag}/command
+// GET  /api/v1/client/sites/{site_tag}/commands/{command_id}
 func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/client/sites/")
@@ -411,6 +532,28 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// GET /api/v1/client/sites/{site_tag}/commands/{command_id}
+	if len(parts) == 3 && parts[1] == "commands" && r.Method == http.MethodGet {
+		cmdID := strings.TrimSpace(parts[2])
+		s.mu.RLock()
+		st, ok := s.sites[siteTag]
+		var found *CommandStatus
+		if ok && st.cmdStatuses != nil {
+			if cs, exists := st.cmdStatuses[cmdID]; exists {
+				cp := *cs
+				found = &cp
+			}
+		}
+		s.mu.RUnlock()
+
+		if found == nil {
+			writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "command not found"})
+			return
+		}
+		writeJSON(w, http.StatusOK, found)
+		return
+	}
+
 	// POST /api/v1/client/sites/{site_tag}/command
 	if len(parts) == 2 && parts[1] == "command" && r.Method == http.MethodPost {
 		log.Printf("cmd: IN from=%s site=%s content_len=%d", r.RemoteAddr, siteTag, r.ContentLength)
@@ -444,6 +587,7 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 
+		now := time.Now().Unix()
 		cmd := PendingCommand{
 			ID:      randomID(),
 			IP:      ip,
@@ -457,13 +601,27 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 		lockWait := time.Since(lockStart)
 		st, ok := s.sites[siteTag]
 		if !ok {
-			st = &siteState{}
+			st = &siteState{
+				cmdStatuses: make(map[string]*CommandStatus),
+			}
 			s.sites[siteTag] = st
+		}
+		if st.cmdStatuses == nil {
+			st.cmdStatuses = make(map[string]*CommandStatus)
 		}
 		if len(st.commands) >= 100 {
 			st.commands = st.commands[len(st.commands)-99:]
 		}
 		st.commands = append(st.commands, cmd)
+		st.cmdStatuses[cmd.ID] = &CommandStatus{
+			ID:          cmd.ID,
+			SiteTag:     siteTag,
+			IP:          cmd.IP,
+			Action:      cmd.Action,
+			Status:      "queued",
+			CreatedUnix: now,
+			UpdatedUnix: now,
+		}
 		qLen := len(st.commands)
 		s.mu.Unlock()
 
@@ -471,8 +629,10 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 			siteTag, cmd.ID, cmd.Action, cmd.IP, cmd.Restart, qLen, lockWait, time.Since(start))
 
 		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":      true,
-			"command": cmd,
+			"ok":         true,
+			"command_id": cmd.ID,
+			"status":     "queued",
+			"command":    cmd,
 		})
 		log.Printf("cmd: RESP_SENT site=%s id=%s total_dur=%v", siteTag, cmd.ID, time.Since(start))
 		return
@@ -628,6 +788,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", srv.handleHealthz)
 	mux.HandleFunc("/api/v1/agent/push", srv.handleAgentPush)
+	mux.HandleFunc("/api/v1/agent/sites/", srv.handleAgentSites)
 	mux.HandleFunc("/api/v1/client/sites/", srv.handleClientSites)
 
 	httpServer := &http.Server{
