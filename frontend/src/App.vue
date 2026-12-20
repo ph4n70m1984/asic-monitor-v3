@@ -30,6 +30,7 @@ const searchQuery = ref('')
 const selectedIPs = ref<string[]>([])
 const reconnectingVPN = ref(false)
 const refreshingAll = ref(false)
+const refreshingSiteId = ref<string | null>(null)
 
 // Шторка/модалка выбора площадки (для 9+ / 50–100 площадок)
 const sitePickerOpen = ref(false)
@@ -603,7 +604,16 @@ const handleRestartMiner = async (m: MinerView) => {
 }
 
 const handleRescanSite = async (siteId: string) => {
-  await FarmService.RescanSite(siteId)
+  if (refreshingSiteId.value === siteId) return
+  refreshingSiteId.value = siteId
+  try {
+    await FarmService.RescanSite(siteId)
+    applyState(await FarmService.GetDashboardState())
+  } finally {
+    setTimeout(() => {
+      if (refreshingSiteId.value === siteId) refreshingSiteId.value = null
+    }, 800)
+  }
 }
 
 const handleSiteBatchAction = async (siteId: string, siteName: string, action: 'resume' | 'pause') => {
@@ -955,6 +965,16 @@ const deleteSite = async (id: string) => {
             >
               {{ problemSites.length }} с пробл.
             </span>
+            <button
+              v-if="selectedSite"
+              type="button"
+              @click.stop="selectedSiteId = 'all'"
+              title="Сбросить на все площадки"
+              class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold opacity-70 hover:opacity-100"
+              :class="theme === 'light' ? 'bg-slate-200 text-slate-700' : 'bg-zinc-700 text-zinc-200'"
+            >
+              ✕
+            </button>
             <span class="text-xs opacity-60">▾</span>
           </div>
         </button>
@@ -1083,11 +1103,13 @@ const deleteSite = async (id: string) => {
         <div class="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            :disabled="refreshingSiteId === selectedSite.id"
             @click="handleRescanSite(selectedSite.id)"
-            class="px-2.5 py-1.5 rounded-lg border font-bold"
+            class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border font-bold disabled:opacity-50"
             :class="theme === 'light' ? 'bg-slate-50 border-slate-300' : 'bg-zinc-800 border-zinc-700'"
           >
-            ↻ Обновить
+            <span :class="{ 'animate-spin inline-block': refreshingSiteId === selectedSite.id }">↻</span>
+            <span>{{ refreshingSiteId === selectedSite.id ? 'Опрос...' : 'Обновить' }}</span>
           </button>
           <button
             type="button"

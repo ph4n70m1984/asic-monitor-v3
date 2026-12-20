@@ -79,9 +79,31 @@ const isForeignPool = (m: MinerView): boolean => {
   return !st.dominantHost || h !== st.dominantHost
 }
 
+const getFanStatus = (m: MinerView) => {
+  const rpms = Array.isArray(m.fan_rpms) ? m.fan_rpms : []
+  const modelLow = (m.model || '').toLowerCase()
+  const makeLow = (m.make || '').toLowerCase()
+  if (modelLow.includes('hydro') && rpms.length === 0) {
+    return { status: 'hidden', active: 0, expected: 0, tooltip: '' }
+  }
+  let expected = 4
+  if (makeLow.includes('whatsminer') || makeLow.includes('microbt') || /^m[2356]\d/i.test(m.model || '')) {
+    expected = 2
+  } else if (rpms.length > 0 && rpms.length < 4 && !makeLow.includes('bitmain') && !makeLow.includes('antminer')) {
+    expected = rpms.length
+  }
+  if (rpms.length > expected) expected = rpms.length
+  const active = rpms.filter(r => typeof r === 'number' && r > 500).length
+  const tooltip = rpms.length > 0
+    ? `Вентиляторы: ${rpms.map(r => `${r} RPM`).join(' • ')}`
+    : 'Нет данных с датчиков вентиляторов'
+  if (!m.online || !m.is_mining) return { status: 'idle', active, expected, tooltip }
+  return { status: active < expected || rpms.length < expected ? 'error' : 'ok', active, expected, tooltip }
+}
+
 const priorityScore = (m: MinerView): number => {
   if (!m.online) return 0
-  if (m.is_alarm) return 1
+  if (m.is_alarm || getFanStatus(m).status === 'error') return 1
   if (m.is_hot || isForeignPool(m)) return 2
   if (!m.is_mining) return 3
   return 4
@@ -149,31 +171,9 @@ const allVisibleSelected = computed(() =>
 )
 
 const rowBorderClass = (m: MinerView): string => {
-  if (!m.online || m.is_alarm) return 'border-l-2 border-l-red-500'
+  if (!m.online || m.is_alarm || getFanStatus(m).status === 'error') return 'border-l-2 border-l-red-500'
   if (m.is_hot || isForeignPool(m)) return 'border-l-2 border-l-amber-500'
   return 'border-l-2 border-l-transparent'
-}
-
-const getFanStatus = (m: MinerView) => {
-  const rpms = Array.isArray(m.fan_rpms) ? m.fan_rpms : []
-  const modelLow = (m.model || '').toLowerCase()
-  const makeLow = (m.make || '').toLowerCase()
-  if (modelLow.includes('hydro') && rpms.length === 0) {
-    return { status: 'hidden', active: 0, expected: 0, tooltip: '' }
-  }
-  let expected = 4
-  if (makeLow.includes('whatsminer') || makeLow.includes('microbt') || /^m[2356]\d/i.test(m.model || '')) {
-    expected = 2
-  } else if (rpms.length > 0 && rpms.length < 4 && !makeLow.includes('bitmain') && !makeLow.includes('antminer')) {
-    expected = rpms.length
-  }
-  if (rpms.length > expected) expected = rpms.length
-  const active = rpms.filter(r => typeof r === 'number' && r > 500).length
-  const tooltip = rpms.length > 0
-    ? `Вентиляторы: ${rpms.map(r => `${r} RPM`).join(' • ')}`
-    : 'Нет данных с датчиков вентиляторов'
-  if (!m.online || !m.is_mining) return { status: 'idle', active, expected, tooltip }
-  return { status: active < expected || rpms.length < expected ? 'error' : 'ok', active, expected, tooltip }
 }
 
 const cleanModelName = (raw: string): string => {
@@ -248,7 +248,8 @@ const getHardwareParts = (m: MinerView): {
         <input
           v-if="filteredMiners.length > 0"
           type="checkbox"
-          class="w-4 h-4 rounded accent-emerald-600 cursor-pointer"
+          class="custom-check w-4 h-4 rounded shrink-0 cursor-pointer"
+          :class="theme === 'light' ? 'custom-check-light' : 'custom-check-dark'"
           :checked="allVisibleSelected"
           @change="emit('select-all', filteredMiners.map(m => m.ip))"
         />
@@ -330,14 +331,15 @@ const getHardwareParts = (m: MinerView): {
           rowBorderClass(m),
           !m.online
             ? (theme === 'light' ? 'bg-red-50/50 hover:bg-red-50' : 'bg-red-950/20 hover:bg-red-950/35')
-            : m.is_alarm
+            : m.is_alarm || getFanStatus(m).status === 'error'
               ? (theme === 'light' ? 'bg-red-50/30 hover:bg-red-50/70' : 'bg-red-950/10 hover:bg-red-950/25')
               : (theme === 'light' ? 'hover:bg-slate-50' : 'hover:bg-[#222429]')
         ]"
       >
         <input
           type="checkbox"
-          class="w-4 h-4 rounded accent-emerald-600 shrink-0 cursor-pointer"
+          class="custom-check w-4 h-4 rounded shrink-0 cursor-pointer"
+          :class="theme === 'light' ? 'custom-check-light' : 'custom-check-dark'"
           :checked="selectedIPs.includes(m.ip)"
           @click.stop
           @change="emit('toggle-select', m.ip)"
@@ -477,4 +479,38 @@ const getHardwareParts = (m: MinerView): {
 }
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
+
+.custom-check {
+  appearance: none;
+  -webkit-appearance: none;
+  border-width: 1.5px;
+  border-style: solid;
+  display: inline-grid;
+  place-content: center;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.custom-check-dark {
+  background-color: #15161a;
+  border-color: #3f3f46;
+}
+
+.custom-check-light {
+  background-color: #ffffff;
+  border-color: #cbd5e1;
+}
+
+.custom-check:checked {
+  background-color: #059669;
+  border-color: #059669;
+}
+
+.custom-check:checked::after {
+  content: '';
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid #ffffff;
+  border-bottom: 2px solid #ffffff;
+  transform: translateY(-1px) rotate(-45deg);
+}
 </style>
