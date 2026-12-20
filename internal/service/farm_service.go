@@ -16,6 +16,14 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
+type siteWhitelistState struct {
+	CheckEnabled bool
+	Active       bool
+	CheckedUnix  int64
+	Detail       string
+	Seen         bool
+}
+
 type FarmService struct {
 	app                 *application.App
 	notifier            *notifications.NotificationService
@@ -36,6 +44,7 @@ type FarmService struct {
 	telemetry           map[string]scanner.MinerOutput
 	failStreak          map[string]int
 	lastLoggedPollErr   map[string]string
+	wlState             map[string]siteWhitelistState // key: site.ID
 	logs                []string
 	sitesPath           string
 	vpnsPath            string
@@ -91,6 +100,7 @@ func NewFarmService(notifier *notifications.NotificationService) *FarmService {
 		telemetry:           make(map[string]scanner.MinerOutput),
 		failStreak:          make(map[string]int),
 		lastLoggedPollErr:   make(map[string]string),
+		wlState:             make(map[string]siteWhitelistState),
 		logs:                make([]string, 0),
 		sitesPath:           filepath.Join(appDir, "sites.json"),
 		vpnsPath:            filepath.Join(appDir, "vpns.json"),

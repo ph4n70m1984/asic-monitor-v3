@@ -13,10 +13,14 @@ import (
 )
 
 type relaySiteSnapshotResponse struct {
-	OK          bool                  `json:"ok"`
-	SiteTag     string                `json:"site_tag"`
-	UpdatedUnix int64                 `json:"updated_unix"`
-	Miners      []scanner.MinerOutput `json:"miners"`
+	OK                    bool                  `json:"ok"`
+	SiteTag               string                `json:"site_tag"`
+	UpdatedUnix           int64                 `json:"updated_unix"`
+	WhitelistCheckEnabled bool                  `json:"whitelist_check_enabled"`
+	WhitelistActive       bool                  `json:"whitelist_active"`
+	WhitelistCheckedUnix  int64                 `json:"whitelist_checked_unix"`
+	WhitelistDetail       string                `json:"whitelist_detail"`
+	Miners                []scanner.MinerOutput `json:"miners"`
 }
 
 type relayCommandRequest struct {
@@ -142,10 +146,56 @@ func (s *FarmService) pollSiteFromRelay(site SiteConfig) {
 	}
 	s.knownIPs[site.ID] = ips
 
+	// Обновление статуса режима БС и определение перехода (false <-> true)
+	prevWL := s.wlState[site.ID]
+	s.wlState[site.ID] = siteWhitelistState{
+		CheckEnabled: snap.WhitelistCheckEnabled,
+		Active:       snap.WhitelistActive,
+		CheckedUnix:  snap.WhitelistCheckedUnix,
+		Detail:       snap.WhitelistDetail,
+		Seen:         true,
+	}
+	wlChanged := snap.WhitelistCheckEnabled && prevWL.Seen && prevWL.Active != snap.WhitelistActive
+	wlNowActive := snap.WhitelistActive
+	wlDetail := strings.TrimSpace(snap.WhitelistDetail)
+	pushEnabled := s.pushSettings.Enabled
+
 	if registryDirty {
 		s.saveRegistryLocked()
 	}
 	s.mu.Unlock()
+
+	if wlChanged {
+		tag := site.SiteTag
+		if tag == "" {
+			tag = site.Name
+		}
+		if wlNowActive {
+			s.addLog(fmt.Sprintf("[%s] 🛡 Включен режим БС (%s)", site.Name, wlDetail))
+			if pushEnabled && s.push != nil {
+				body := fmt.Sprintf("Площадка %s: провайдер ограничил доступ (TCP-пробы заблокированы).", tag)
+				if wlDetail != "" {
+					body += " " + wlDetail
+				}
+				s.push.SendAlert(
+					fmt.Sprintf("wl_%s_on", site.ID),
+					fmt.Sprintf("🛡 Режим БС: %s", site.Name),
+					body,
+					"#7C3AED",
+				)
+			}
+		} else {
+			s.addLog(fmt.Sprintf("[%s] 🟢 Режим БС снят", site.Name))
+			if pushEnabled && s.push != nil {
+				s.push.SendAlert(
+					fmt.Sprintf("wl_%s_off", site.ID),
+					fmt.Sprintf("🟢 БС снят: %s", site.Name),
+					fmt.Sprintf("Площадка %s: внешний доступ восстановлен.", tag),
+					"#16A34A",
+				)
+			}
+		}
+	}
 
 	s.emitStateNow()
 }

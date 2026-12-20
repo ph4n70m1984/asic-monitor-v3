@@ -189,6 +189,21 @@ func (p *PushManager) Check(items []AlertItem) {
 	}
 }
 
+// SendAlert отправляет произвольное цветное нативное уведомление (например, о смене режима БС),
+// минуя проверку задержки и кулдауна отдельных майнеров.
+func (p *PushManager) SendAlert(id, title, body, hexColor string) {
+	if p == nil || (p.notifier == nil && p.OnEmit == nil) {
+		return
+	}
+	p.mu.Lock()
+	enabled := p.enabled
+	p.mu.Unlock()
+	if !enabled {
+		return
+	}
+	p.sendColoredNotification(id, title, body, hexColor)
+}
+
 func (p *PushManager) sendColoredNotification(id, title, body, hexColor string) {
 	if p.notifier != nil {
 		_ = p.notifier.SendNotification(notifications.NotificationOptions{

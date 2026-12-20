@@ -64,9 +64,6 @@ const updateStatusMsg = ref('')
 const updateErrorMsg = ref('')
 const testPushMsg = ref('')
 
-// Память последнего состояния режима БС по площадкам (чтобы пуш приходил только при смене)
-const lastWhitelistState = new Map<string, boolean>()
-
 const toggleTheme = () => {
   theme.value = theme.value === 'dark' ? 'light' : 'dark'
   localStorage.setItem('asic_theme', theme.value)
@@ -329,46 +326,6 @@ const syncAndroidDutyService = (enabled: boolean) => {
   wailsBridge.startForegroundService(JSON.stringify({ title, text }))
 }
 
-const checkWhitelistTransitions = (sites: any[]) => {
-  if (!pushForm.value.enabled || pushForm.value.notifyWhitelist === false) {
-    for (const s of sites) {
-      if (s?.id && s.whitelist_check_enabled) {
-        lastWhitelistState.set(s.id, Boolean(s.whitelist_active))
-      }
-    }
-    return
-  }
-
-  for (const s of sites) {
-    if (!s?.id || !s.whitelist_check_enabled) continue
-    const nowActive = Boolean(s.whitelist_active)
-    const prevActive = lastWhitelistState.get(s.id)
-
-    // На самом первом опросе просто запоминаем текущее состояние без спама
-    if (prevActive === undefined) {
-      lastWhitelistState.set(s.id, nowActive)
-      continue
-    }
-
-    if (prevActive !== nowActive) {
-      lastWhitelistState.set(s.id, nowActive)
-      if (nowActive) {
-        sendNativePush({
-          title: `🛡 Режим БС: ${s.name}`,
-          body: s.whitelist_detail || 'Внешний контур недоступен, релей доступен',
-          color: '#7C3AED'
-        })
-      } else {
-        sendNativePush({
-          title: `🟢 БС снят: ${s.name}`,
-          body: 'Связь с внешним контуром восстановлена',
-          color: '#16A34A'
-        })
-      }
-    }
-  }
-}
-
 const applyState = (raw: any) => {
   if (!raw || typeof raw !== 'object') return
   state.value = {
@@ -377,7 +334,6 @@ const applyState = (raw: any) => {
     logs: Array.isArray(raw.logs) ? raw.logs : [],
     sites: Array.isArray(raw.sites) ? raw.sites : []
   }
-  checkWhitelistTransitions(state.value.sites)
   if (pollingForm.value.duty_mode) {
     syncAndroidDutyService(true)
   }

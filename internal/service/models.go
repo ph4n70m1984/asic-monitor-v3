@@ -77,25 +77,29 @@ type MinerView struct {
 }
 
 type SiteGroupView struct {
-	ID           string      `json:"id"`
-	Name         string      `json:"name"`
-	VPNLabel     string      `json:"vpn_label"`
-	VPNIP        string      `json:"vpn_ip"`
-	CIDR         string      `json:"cidr"`
-	VPNConnected bool        `json:"vpn_connected"`
-	UseVPN       bool        `json:"use_vpn"`
-	UpdatedUnix  int64       `json:"updated_unix"`
-	IsStale      bool        `json:"is_stale"`
-	StaleReason  string      `json:"stale_reason,omitempty"`
-	TotalCount   int         `json:"total_count"`
-	ActiveCount  int         `json:"active_count"`
-	AlarmCount   int         `json:"alarm_count"`
-	OfflineCount int         `json:"offline_count"`
-	HotCount     int         `json:"hot_count"`
-	PausedCount  int         `json:"paused_count"`
-	TotalKW      float64     `json:"total_kw"`
-	TotalPH      float64     `json:"total_ph"`
-	Miners       []MinerView `json:"miners"`
+	ID                    string      `json:"id"`
+	Name                  string      `json:"name"`
+	VPNLabel              string      `json:"vpn_label"`
+	VPNIP                 string      `json:"vpn_ip"`
+	CIDR                  string      `json:"cidr"`
+	VPNConnected          bool        `json:"vpn_connected"`
+	UseVPN                bool        `json:"use_vpn"`
+	UpdatedUnix           int64       `json:"updated_unix"`
+	IsStale               bool        `json:"is_stale"`
+	StaleReason           string      `json:"stale_reason,omitempty"`
+	WhitelistCheckEnabled bool        `json:"whitelist_check_enabled"`
+	WhitelistActive       bool        `json:"whitelist_active"`
+	WhitelistCheckedUnix  int64       `json:"whitelist_checked_unix,omitempty"`
+	WhitelistDetail       string      `json:"whitelist_detail,omitempty"`
+	TotalCount            int         `json:"total_count"`
+	ActiveCount           int         `json:"active_count"`
+	AlarmCount            int         `json:"alarm_count"`
+	OfflineCount          int         `json:"offline_count"`
+	HotCount              int         `json:"hot_count"`
+	PausedCount           int         `json:"paused_count"`
+	TotalKW               float64     `json:"total_kw"`
+	TotalPH               float64     `json:"total_ph"`
+	Miners                []MinerView `json:"miners"`
 }
 
 type DashboardState struct {
