@@ -173,6 +173,7 @@ jobs:
           RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
           VERSION="${RAW_TAG#v}"
           APP_NAME="asic-monitor"
+          APP_ID="io.github.ph4n70m1984.asic-monitor"
           BIN_DIR="build/bin"
           OUT_DIR="build/packages"
           APPDIR="build/AppDir"
@@ -219,10 +220,10 @@ jobs:
             cp build/appicon.png "${APPDIR}/usr/share/icons/hicolor/256x256/apps/asic-monitor.png"
           fi
 
-          cat > "${APPDIR}/usr/share/metainfo/asic-monitor.appdata.xml" <<EOF
+          cat > "${APPDIR}/usr/share/metainfo/${APP_ID}.appdata.xml" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <component type="desktop-application">
-            <id>asic-monitor</id>
+            <id>${APP_ID}</id>
             <name>ASIC Monitor</name>
             <summary>Self-hosted ASIC miner monitoring and control</summary>
             <description>
