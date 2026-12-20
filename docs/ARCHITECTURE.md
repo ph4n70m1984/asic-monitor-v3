@@ -2,12 +2,14 @@
 
 ## Стек технологий
 
-- **Языки:** Go 1.23+, Rust (stable), TypeScript, Vue 3 SFC, C/C++ (FFI / NDK)
-- **Десктоп и мобильный UI:** Wails v3 (GTK4 / WebKitGTK 6.0 на Linux, WebView2 на Windows, Android Kotlin/Gradle), Vue 3, Tailwind CSS
+- **Языки:** Go 1.26, Rust (stable), TypeScript, Vue 3 SFC, C/C++ (FFI / NDK 27)
+- **Десктоп и мобильный UI:** Wails v3.1.0 (GTK4 / WebKitGTK 6.0 на Linux, WebView2 на Windows, Android SDK 35 / Kotlin / Gradle), Vue 3, Node.js 24, Tailwind CSS
 - **Ядро опроса ASIC:** `asic-rs` / `asic-rs-ffi` (подключение через cgo)
-- **Сеть и туннелирование:** userspace WireGuard, Relay REST API
-- **Агенты для роутеров:** статическая сборка под OpenWrt (`aarch64-linux-musl` через `zig cc` + `UPX`)
-- **CI/CD:** GitHub Actions (автосборка релизов под все платформы)
+- **Сеть и туннелирование:** userspace WireGuard, Relay REST API (HTTP POST + keep-alive)
+- **Сборка для роутеров:**
+  - `site-agent`: статическая сборка под OpenWrt (`aarch64-unknown-linux-musl` через `zig cc` + `UPX --best --lzma`)
+  - `relay-server`: чистый Go (`CGO_ENABLED=0`) под `linux/amd64`, `linux/arm64` и `windows/amd64`; Linux-бинарники сжаты `UPX --best --lzma`
+- **CI/CD:** GitHub Actions (`release.yml`) — автосборка под все 6 таргетов, упаковка `.deb`/`.rpm` через `nfpm`, `.AppImage` с валидацией AppStream (`io.github.ph4n70m1984.asic-monitor`), публикация в GitHub Releases
 
 ## Схема работы
 
@@ -15,7 +17,7 @@
 
 1. **Локальная сеть (LAN / `direct`):** клиент напрямую сканирует указанную подсеть (CIDR) и опрашивает майнеры через `asic-rs-ffi`.
 2. **Встроенный VPN (`auto` / `profile`):** клиент поднимает userspace WireGuard-туннель на основе загруженного конфига и маршрутизирует трафик к нужным подсетям согласно `AllowedIPs`. Один туннель может обслуживать несколько подсетей.
-3. **Агент + Relay (`server`):** для площадок за серым IP / NAT без VPN на роутере или мини-ПК площадки запускается `site-agent`, который отправляет телеметрию на ваш собственный `relay-server`. Клиент получает данные по HTTPS REST API по связке `Relay URL` + `site_tag` + `API Key`.
+3. **Агент + Relay (`server`):** для площадок за серым IP / NAT без VPN на роутере или мини-ПК площадки запускается `site-agent`, который отправляет телеметрию на ваш собственный `relay-server` (можно развернуть как на VPS, так и прямо на роутере OpenWrt ARM64 или Keenetic с Entware). Клиент получает данные по HTTPS/HTTP REST API по связке `Relay URL` + `site_tag` + `API Key`.
 
 ### Детектор режима белых списков (БС)
 
@@ -23,6 +25,8 @@
 1. **`site-agent`:** при `CHECK_WHITELIST="1"` на каждом цикле опроса выполняет TCP-пробники внешних хостов (`WL_PROBES`, по умолчанию `1.1.1.1:443,8.8.8.8:443`, таймаут 2.5 с). Если внешний контур недоступен, а релей доступен, выставляет `whitelist_active: true`.
 2. **`relay-server`:** принимает поля `whitelist_check_enabled`, `whitelist_active`, `whitelist_checked_unix` и `whitelist_detail` в `PushPayload`, хранит их в `siteState`, сохраняет на диск в `snapshots.json`, отдаёт клиенту в `SiteSnapshotResponse` и выводит `wl=ON/off` в heartbeat-логах.
 3. **Клиент (Vue 3):** отображает фиолетовый бейдж `🛡 БС` на плитках, в ленте проблемных площадок и в модалке выбора площадки, поднимает такие точки вверх списка (`isSiteProblem`) и при включённой настройке `notifyWhitelist` отправляет нативный push только при смене статуса (`false ↔ true`).
+
+> **Примечание по фоновым уведомлениям Android:** нативные пуши о статусе ASIC и оффлайне работают через Go-бэкенд в связке с Android Foreground Service («Дежурный»). Логика `notifyWhitelist` в текущей версии обрабатывается в `App.vue` (WebView), поэтому при выключенном экране может срабатывать только при открытии приложения до переноса проверки `whitelist_active` в Go-цикл опроса.
 
 ## Оптимизации производительности UI
 
@@ -33,4 +37,4 @@
 - Кастомные CSS-чекбоксы (`custom-check`) для корректного отображения в тёмной и светлой темах Android WebView.
 - Адаптивный режим отображения площадок `compactSitesMode` (`> 8` площадок): вместо сетки плиток отображается компактный селектор с поиском, кнопкой сброса `✕` и лентой только проблемных площадок.
 - Троттлинг IPC-обновлений состояния (`emitStateNow`) с принудительной отправкой (`emitStateForce`) после критических действий (например, импорта бэкапа).
-- Приоритетная сортировка (`priorityScore`): оффлайн → авария / неисправный вентилятор → перегрев / чужой пул → пауза → норма.
+- Приоритетная сортировка (`priorityScore`): оффлайн → авария / неисправный вентилятор → перегрев / чужой пул → пауза → норма

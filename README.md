@@ -9,7 +9,7 @@
 - **Гибкая сетевая связность:**
   - Прямой опрос в локальной сети (LAN)
   - Встроенный **userspace WireGuard VPN** (импорт по QR-коду, `.conf`, Ctrl+V или вручную)
-  - Работа за NAT без VPN через связку **`site-agent` + `relay-server`** (включая лёгкую сборку для роутеров **OpenWrt ARM64**)
+  - Работа за NAT без VPN через связку **`site-agent` + `relay-server`** (включая лёгкие сборки со сжатием UPX для роутеров **OpenWrt ARM64** и **Keenetic с Entware**)
 - **Выборочный контроль режима белых списков (БС):** `site-agent` при `CHECK_WHITELIST=1` выполняет TCP-пробники внешних хостов (`WL_PROBES`), `relay-server` сохраняет и отдаёт статус в `snapshots.json` и API, а в UI площадка помечается фиолетовым бейджем **`🛡 БС`** и поднимается в начало списка проблемных.
 - **Контроль пулов (`pool-guard`):** автоматическое выявление расхождения пулов на площадке (`isForeignPool`), визуальный редактор правил (включая регулярные выражения) и мгновенная подсветка несовпадающих стратумов.
 - **Управление устройствами:** старт, пауза, перезагрузка и массовая смена пулов как по одному майнеру, так и пакетно (по выделению чекбоксами или на всю площадку), с индикатором опроса конкретной площадки (`refreshingSiteId`).
@@ -23,8 +23,8 @@
 | **Windows** (x86_64) | `asic-monitor.exe`, `asic_rs_ffi.dll` |
 | **Linux** (x86_64) | `.deb`, `.rpm`, `.AppImage`, бинарник `asic-monitor_*_linux_amd64`, `libasic_rs_ffi.so` |
 | **Android** (ARM64) | `asic-monitor-android-arm64-signed.apk` |
-| **Relay-сервер** | `relay-server-linux-amd64`, `relay-server-windows-amd64.exe` |
-| **Агент площадки** | `site-agent-linux-amd64`, `site-agent-linux-arm64` (OpenWrt musl), `site-agent-windows-amd64.exe` |
+| **Relay-сервер** | `relay-server-linux-amd64` (UPX), `relay-server-linux-arm64` (UPX), `relay-server-windows-amd64.exe` |
+| **Агент площадки** | `site-agent-linux-amd64`, `site-agent-linux-arm64` (OpenWrt musl, UPX), `site-agent-windows-amd64.exe` |
 
 ## Документация
 
@@ -37,4 +37,4 @@
 1. Скачайте актуальный релиз со страницы **Releases** для вашей платформы.
 2. Запустите приложение и перейдите во вкладку **«Площадки»**.
 3. Добавьте подсеть (CIDR) для локального опроса, настройте **WireGuard VPN** или укажите параметры **Агента (Relay API)** (`Relay URL`, `site_tag`, `API Key`).
-4. При необходимости задайте пароли по умолчанию для Bitmain, Whatsminer и Vnish в разделе **«Настройки → Доступ к ASIC»**.
+4. При необходимости задайте пароли по умолчанию для Bitmain, Whatsminer и Vnish в разделе **«Настройки → Доступ к ASIC»**
