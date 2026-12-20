@@ -235,13 +235,13 @@ const getHardwareParts = (m: MinerView): {
 <template>
   <section
     class="rounded-2xl border overflow-hidden"
-    :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"
+    :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#1a1b1e] border-zinc-800'"
   >
     <!-- Шапка таблицы с кнопками сортировки -->
     <div
       class="px-3.5 py-2.5 border-b flex items-center justify-between gap-2 text-[13px] font-bold"
       :class="theme === 'light'
-        ? 'bg-slate-50 border-slate-200 text-slate-600'
+        ? 'bg-slate-100 border-slate-300 text-slate-800'
         : 'bg-[#15161a] border-zinc-800 text-zinc-300'"
     >
       <label class="flex items-center gap-2 cursor-pointer select-none uppercase tracking-wider shrink-0">
@@ -262,8 +262,8 @@ const getHardwareParts = (m: MinerView): {
           @click="toggleSort('priority')"
           class="px-2.5 py-1 rounded-lg border transition whitespace-nowrap"
           :class="sortField === 'priority'
-            ? (theme === 'light' ? 'bg-emerald-50 border-emerald-400 text-emerald-800' : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300')
-            : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-100' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800')"
+            ? (theme === 'light' ? 'bg-emerald-50 border-emerald-500 text-emerald-900' : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300')
+            : (theme === 'light' ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800')"
         >
           Приоритет
         </button>
@@ -273,8 +273,8 @@ const getHardwareParts = (m: MinerView): {
           @click="toggleSort('hashrate')"
           class="px-2.5 py-1 rounded-lg border transition whitespace-nowrap"
           :class="sortField === 'hashrate'
-            ? (theme === 'light' ? 'bg-emerald-50 border-emerald-400 text-emerald-800' : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300')
-            : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-100' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800')"
+            ? (theme === 'light' ? 'bg-emerald-50 border-emerald-500 text-emerald-900' : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300')
+            : (theme === 'light' ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800')"
         >
           TH/s <span v-if="sortField === 'hashrate'">{{ sortDir === 'desc' ? '↓' : '↑' }}</span>
         </button>
@@ -284,8 +284,8 @@ const getHardwareParts = (m: MinerView): {
           @click="toggleSort('temp')"
           class="px-2.5 py-1 rounded-lg border transition whitespace-nowrap"
           :class="sortField === 'temp'
-            ? (theme === 'light' ? 'bg-emerald-50 border-emerald-400 text-emerald-800' : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300')
-            : (theme === 'light' ? 'bg-white border-slate-200 hover:bg-slate-100' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800')"
+            ? (theme === 'light' ? 'bg-emerald-50 border-emerald-500 text-emerald-900' : 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300')
+            : (theme === 'light' ? 'bg-white border-slate-300 text-slate-800 hover:bg-slate-50' : 'bg-zinc-900 border-zinc-800 hover:bg-zinc-800')"
         >
           Темп. <span v-if="sortField === 'temp'">{{ sortDir === 'desc' ? '↓' : '↑' }}</span>
         </button>
@@ -296,7 +296,7 @@ const getHardwareParts = (m: MinerView): {
     <div
       v-if="filteredMiners.length === 0"
       class="p-8 text-center text-sm"
-      :class="theme === 'light' ? 'text-slate-400' : 'text-zinc-500'"
+      :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-500'"
     >
       По выбранному фильтру устройств нет
     </div>
@@ -305,7 +305,7 @@ const getHardwareParts = (m: MinerView): {
     <div
       v-else
       class="divide-y"
-      :class="theme === 'light' ? 'divide-slate-100' : 'divide-zinc-800/80'"
+      :class="theme === 'light' ? 'divide-slate-200' : 'divide-zinc-800/80'"
     >
       <div
         v-for="m in filteredMiners"
@@ -330,9 +330,9 @@ const getHardwareParts = (m: MinerView): {
         :class="[
           rowBorderClass(m),
           !m.online
-            ? (theme === 'light' ? 'bg-red-50/50 hover:bg-red-50' : 'bg-red-950/20 hover:bg-red-950/35')
+            ? (theme === 'light' ? 'bg-red-50/70 hover:bg-red-50' : 'bg-red-950/20 hover:bg-red-950/35')
             : m.is_alarm || getFanStatus(m).status === 'error'
-              ? (theme === 'light' ? 'bg-red-50/30 hover:bg-red-50/70' : 'bg-red-950/10 hover:bg-red-950/25')
+              ? (theme === 'light' ? 'bg-red-50/40 hover:bg-red-50/80' : 'bg-red-950/10 hover:bg-red-950/25')
               : (theme === 'light' ? 'hover:bg-slate-50' : 'hover:bg-[#222429]')
         ]"
       >
@@ -352,7 +352,7 @@ const getHardwareParts = (m: MinerView): {
               <span
                 class="font-bold text-[16px] leading-tight truncate"
                 :class="!m.online
-                  ? (theme === 'light' ? 'text-red-800' : 'text-red-300')
+                  ? (theme === 'light' ? 'text-red-900' : 'text-red-300')
                   : (theme === 'light' ? 'text-slate-900' : 'text-zinc-100')"
               >
                 {{ m.worker || m.ip }}
@@ -360,7 +360,7 @@ const getHardwareParts = (m: MinerView): {
               <span
                 v-if="selectedSiteId === 'all' && sites.length > 1"
                 class="px-1.5 py-0.5 rounded text-[11px] font-bold shrink-0"
-                :class="theme === 'light' ? 'bg-slate-100 text-slate-600' : 'bg-zinc-800 text-zinc-400'"
+                :class="theme === 'light' ? 'bg-slate-200/80 text-slate-800' : 'bg-zinc-800 text-zinc-400'"
               >
                 {{ siteNameMap.get(m.site_id) }}
               </span>
@@ -372,12 +372,12 @@ const getHardwareParts = (m: MinerView): {
             <span
               v-if="getHardwareParts(m).brand || getHardwareParts(m).model"
               class="truncate whitespace-nowrap"
-              :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'"
+              :class="theme === 'light' ? 'text-slate-700' : 'text-zinc-400'"
             >
               <strong
                 v-if="getHardwareParts(m).brand"
                 class="font-semibold"
-                :class="theme === 'light' ? 'text-slate-700' : 'text-zinc-200'"
+                :class="theme === 'light' ? 'text-slate-900' : 'text-zinc-200'"
               >{{ getHardwareParts(m).brand }}</strong>
               <span v-if="getHardwareParts(m).model" class="ml-1">{{ getHardwareParts(m).model }}</span>
             </span>
@@ -386,22 +386,28 @@ const getHardwareParts = (m: MinerView): {
               v-if="getHardwareParts(m).fw"
               class="px-1.5 py-0.5 rounded border text-[11px] font-semibold leading-none whitespace-nowrap"
               :class="getHardwareParts(m).isVnish
-                ? (theme === 'light' ? 'border-emerald-300 text-emerald-700' : 'border-emerald-500/40 text-emerald-300')
-                : (theme === 'light' ? 'border-slate-300 text-slate-600' : 'border-zinc-700 text-zinc-400')"
+                ? (theme === 'light' ? 'border-emerald-400 text-emerald-800 bg-emerald-50' : 'border-emerald-500/40 text-emerald-300')
+                : (theme === 'light' ? 'border-slate-300 text-slate-700 bg-slate-100' : 'border-zinc-700 text-zinc-400')"
             >
               {{ getHardwareParts(m).fw }}
             </span>
 
             <span
               v-if="isForeignPool(m)"
-              class="px-1.5 py-0.5 rounded border text-[11px] font-mono font-bold bg-amber-500/15 border-amber-500/40 text-amber-400"
+              class="px-1.5 py-0.5 rounded border text-[11px] font-mono font-bold"
+              :class="theme === 'light'
+                ? 'bg-amber-100 border-amber-400 text-amber-900'
+                : 'bg-amber-500/15 border-amber-500/40 text-amber-400'"
             >
               ⚠ {{ formatPoolHost(m.pool_url || m.stratum_url) }}
             </span>
 
             <span
               v-if="m.online && m.total_boards > 0 && m.active_boards < m.total_boards"
-              class="px-1.5 py-0.5 rounded border text-[11px] font-mono font-bold bg-red-500/15 text-red-400 border-red-500/30"
+              class="px-1.5 py-0.5 rounded border text-[11px] font-mono font-bold"
+              :class="theme === 'light'
+                ? 'bg-red-100 text-red-800 border-red-300'
+                : 'bg-red-500/15 text-red-400 border-red-500/30'"
             >
               {{ m.active_boards }}/{{ m.total_boards }} плат
             </span>
@@ -410,12 +416,18 @@ const getHardwareParts = (m: MinerView): {
 
         <!-- Правая часть: оффлайн -->
         <div v-if="!m.online" class="flex items-center gap-1.5 shrink-0">
-          <span class="px-2.5 py-1 rounded-lg text-[12px] font-bold bg-red-500/15 text-red-400 border border-red-500/25">
+          <span
+            class="px-2.5 py-1 rounded-lg text-[12px] font-bold border"
+            :class="theme === 'light'
+              ? 'bg-red-100 text-red-800 border-red-300'
+              : 'bg-red-500/15 text-red-400 border-red-500/25'"
+          >
             Оффлайн
           </span>
           <span
             v-if="m.last_seen_unix > 0"
-            class="text-[12px] font-mono tabular-nums opacity-70"
+            class="text-[12px] font-mono tabular-nums"
+            :class="theme === 'light' ? 'text-slate-700' : 'opacity-70'"
           >
             {{ formatLastSeen(m.last_seen_unix) }}
           </span>
@@ -426,10 +438,10 @@ const getHardwareParts = (m: MinerView): {
           <span
             class="px-2 py-1 rounded-lg text-[14px] font-mono font-bold tabular-nums min-w-[66px] text-right"
             :class="m.is_alarm
-              ? 'bg-red-500/15 text-red-400 border border-red-500/25'
+              ? (theme === 'light' ? 'bg-red-100 text-red-800 border border-red-300' : 'bg-red-500/15 text-red-400 border border-red-500/25')
               : !m.is_mining
-                ? (theme === 'light' ? 'bg-slate-200 text-slate-600' : 'bg-zinc-800 text-zinc-400')
-                : (theme === 'light' ? 'bg-slate-100 text-slate-800' : 'bg-zinc-800/90 text-zinc-100')"
+                ? (theme === 'light' ? 'bg-slate-200 text-slate-700' : 'bg-zinc-800 text-zinc-400')
+                : (theme === 'light' ? 'bg-slate-100 text-slate-900' : 'bg-zinc-800/90 text-zinc-100')"
           >
             {{ m.is_mining ? `${Math.round(m.hashrate_th)} TH` : 'Пауза' }}
           </span>
@@ -437,8 +449,8 @@ const getHardwareParts = (m: MinerView): {
           <span
             class="px-2 py-1 rounded-lg text-[14px] font-mono font-bold tabular-nums min-w-[46px] text-right"
             :class="m.is_hot
-              ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-              : (theme === 'light' ? 'bg-slate-100 text-slate-700' : 'bg-zinc-800/90 text-zinc-300')"
+              ? (theme === 'light' ? 'bg-amber-100 text-amber-900 border border-amber-400' : 'bg-amber-500/20 text-amber-400 border border-amber-500/30')
+              : (theme === 'light' ? 'bg-slate-100 text-slate-800' : 'bg-zinc-800/90 text-zinc-300')"
           >
             {{ m.max_chip_temp > 0 ? `${m.max_chip_temp.toFixed(0)}°` : '—' }}
           </span>
@@ -449,14 +461,14 @@ const getHardwareParts = (m: MinerView): {
             class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[13px] font-mono font-bold tabular-nums whitespace-nowrap shrink-0"
             :class="getFanStatus(m).status === 'ok'
               ? (theme === 'light'
-                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
                 : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400')
               : getFanStatus(m).status === 'error'
                 ? (theme === 'light'
-                  ? 'bg-red-50 border-red-300 text-red-700'
+                  ? 'bg-red-100 border-red-300 text-red-800'
                   : 'bg-red-500/20 border-red-500/40 text-red-400')
                 : (theme === 'light'
-                  ? 'bg-slate-100 border-slate-200 text-slate-500'
+                  ? 'bg-slate-100 border-slate-300 text-slate-700'
                   : 'bg-zinc-800/80 border-zinc-700 text-zinc-400')"
             :title="getFanStatus(m).tooltip"
           >
@@ -497,7 +509,7 @@ const getHardwareParts = (m: MinerView): {
 
 .custom-check-light {
   background-color: #ffffff;
-  border-color: #cbd5e1;
+  border-color: #94a3b8;
 }
 
 .custom-check:checked {

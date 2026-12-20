@@ -26,8 +26,12 @@ type PendingCommand struct {
 }
 
 type PushPayload struct {
-	SiteTag string            `json:"site_tag"`
-	Miners  []json.RawMessage `json:"miners"`
+	SiteTag               string            `json:"site_tag"`
+	Miners                []json.RawMessage `json:"miners"`
+	WhitelistCheckEnabled bool              `json:"whitelist_check_enabled"`
+	WhitelistActive       bool              `json:"whitelist_active"`
+	WhitelistCheckedUnix  int64             `json:"whitelist_checked_unix,omitempty"`
+	WhitelistDetail       string            `json:"whitelist_detail,omitempty"`
 }
 
 type PushResponse struct {
@@ -36,10 +40,14 @@ type PushResponse struct {
 }
 
 type SiteSnapshotResponse struct {
-	OK          bool              `json:"ok"`
-	SiteTag     string            `json:"site_tag"`
-	UpdatedUnix int64             `json:"updated_unix"`
-	Miners      []json.RawMessage `json:"miners"`
+	OK                    bool              `json:"ok"`
+	SiteTag               string            `json:"site_tag"`
+	UpdatedUnix           int64             `json:"updated_unix"`
+	Miners                []json.RawMessage `json:"miners"`
+	WhitelistCheckEnabled bool              `json:"whitelist_check_enabled"`
+	WhitelistActive       bool              `json:"whitelist_active"`
+	WhitelistCheckedUnix  int64             `json:"whitelist_checked_unix,omitempty"`
+	WhitelistDetail       string            `json:"whitelist_detail,omitempty"`
 }
 
 type CommandRequest struct {
@@ -50,14 +58,22 @@ type CommandRequest struct {
 }
 
 type persistedSiteSnapshot struct {
-	UpdatedUnix int64             `json:"updated_unix"`
-	Miners      []json.RawMessage `json:"miners"`
+	UpdatedUnix           int64             `json:"updated_unix"`
+	Miners                []json.RawMessage `json:"miners"`
+	WhitelistCheckEnabled bool              `json:"whitelist_check_enabled"`
+	WhitelistActive       bool              `json:"whitelist_active"`
+	WhitelistCheckedUnix  int64             `json:"whitelist_checked_unix,omitempty"`
+	WhitelistDetail       string            `json:"whitelist_detail,omitempty"`
 }
 
 type siteState struct {
-	updatedUnix int64
-	miners      []json.RawMessage
-	commands    []PendingCommand
+	updatedUnix           int64
+	miners                []json.RawMessage
+	commands              []PendingCommand
+	whitelistCheckEnabled bool
+	whitelistActive       bool
+	whitelistCheckedUnix  int64
+	whitelistDetail       string
 }
 
 type RelayServer struct {
@@ -105,8 +121,12 @@ func (s *RelayServer) loadSnapshots() {
 			continue
 		}
 		s.sites[tag] = &siteState{
-			updatedUnix: snap.UpdatedUnix,
-			miners:      snap.Miners,
+			updatedUnix:           snap.UpdatedUnix,
+			miners:                snap.Miners,
+			whitelistCheckEnabled: snap.WhitelistCheckEnabled,
+			whitelistActive:       snap.WhitelistActive,
+			whitelistCheckedUnix:  snap.WhitelistCheckedUnix,
+			whitelistDetail:       snap.WhitelistDetail,
 		}
 	}
 	count := len(s.sites)
@@ -133,8 +153,12 @@ func (s *RelayServer) saveSnapshots() {
 			continue
 		}
 		out[tag] = persistedSiteSnapshot{
-			UpdatedUnix: st.updatedUnix,
-			Miners:      append([]json.RawMessage(nil), st.miners...),
+			UpdatedUnix:           st.updatedUnix,
+			Miners:                append([]json.RawMessage(nil), st.miners...),
+			WhitelistCheckEnabled: st.whitelistCheckEnabled,
+			WhitelistActive:       st.whitelistActive,
+			WhitelistCheckedUnix:  st.whitelistCheckedUnix,
+			WhitelistDetail:       st.whitelistDetail,
 		}
 	}
 	s.mu.RUnlock()
@@ -236,7 +260,15 @@ func (s *RelayServer) startHeartbeat(interval time.Duration) {
 				if st.updatedUnix > 0 {
 					age = now - st.updatedUnix
 				}
-				parts = append(parts, tag+":{miners="+itoa(len(st.miners))+",cmds="+itoa(len(st.commands))+",age="+i64toa(age)+"s}")
+				wl := ""
+				if st.whitelistCheckEnabled {
+					if st.whitelistActive {
+						wl = ",wl=ON"
+					} else {
+						wl = ",wl=off"
+					}
+				}
+				parts = append(parts, tag+":{miners="+itoa(len(st.miners))+",cmds="+itoa(len(st.commands))+",age="+i64toa(age)+"s"+wl+"}")
 			}
 			s.mu.RUnlock()
 			log.Printf("hb: goroutines=%d rlock_wait=%v sites=[%s]", runtime.NumGoroutine(), wait, strings.Join(parts, " "))
@@ -301,6 +333,10 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 	}
 	st.updatedUnix = now
 	st.miners = payload.Miners
+	st.whitelistCheckEnabled = payload.WhitelistCheckEnabled
+	st.whitelistActive = payload.WhitelistActive
+	st.whitelistCheckedUnix = payload.WhitelistCheckedUnix
+	st.whitelistDetail = payload.WhitelistDetail
 
 	cmds := st.commands
 	st.commands = nil
@@ -320,7 +356,8 @@ func (s *RelayServer) handleAgentPush(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	log.Printf("push: OK site=%s miners=%d dispatched_cmds=%d dur=%v", siteTag, len(payload.Miners), len(cmds), time.Since(start))
+	log.Printf("push: OK site=%s miners=%d dispatched_cmds=%d wl_enabled=%v wl_active=%v dur=%v",
+		siteTag, len(payload.Miners), len(cmds), payload.WhitelistCheckEnabled, payload.WhitelistActive, time.Since(start))
 	writeJSON(w, http.StatusOK, PushResponse{
 		OK:       true,
 		Commands: cmds,
@@ -360,6 +397,10 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 		if ok {
 			resp.UpdatedUnix = st.updatedUnix
 			resp.Miners = append([]json.RawMessage(nil), st.miners...)
+			resp.WhitelistCheckEnabled = st.whitelistCheckEnabled
+			resp.WhitelistActive = st.whitelistActive
+			resp.WhitelistCheckedUnix = st.whitelistCheckedUnix
+			resp.WhitelistDetail = st.whitelistDetail
 		} else {
 			resp.Miners = []json.RawMessage{}
 		}

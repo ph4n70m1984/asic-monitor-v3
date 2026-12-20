@@ -1,4 +1,4 @@
-import type { SiteGroupView } from '../components/SiteAccordion.vue'
+import type { SiteGroupView as BaseSiteGroupView } from '../components/SiteAccordion.vue'
 
 export interface MonitorThresholds {
   min_hashrate_th: number
@@ -55,4 +55,11 @@ export interface UpdateCheckResult {
   download_url?: string
   release_url?: string
   notes?: string
+}
+
+export interface SiteGroupView extends BaseSiteGroupView {
+  whitelist_check_enabled?: boolean
+  whitelist_active?: boolean
+  whitelist_checked_unix?: number
+  whitelist_detail?: string
 }

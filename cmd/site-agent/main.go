@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"strconv"
@@ -23,8 +24,12 @@ type PendingCommand struct {
 }
 
 type PushPayload struct {
-	SiteTag string                `json:"site_tag"`
-	Miners  []scanner.MinerOutput `json:"miners"`
+	SiteTag               string                `json:"site_tag"`
+	Miners                []scanner.MinerOutput `json:"miners"`
+	WhitelistCheckEnabled bool                  `json:"whitelist_check_enabled"`
+	WhitelistActive       bool                  `json:"whitelist_active"`
+	WhitelistCheckedUnix  int64                 `json:"whitelist_checked_unix,omitempty"`
+	WhitelistDetail       string                `json:"whitelist_detail,omitempty"`
 }
 
 type PushResponse struct {
@@ -51,11 +56,18 @@ func main() {
 	scanMins := envInt("SCAN_MINS", 5, 1, 1440)
 	concurrency := envInt("CONCURRENCY", 2, 1, 16)
 
+	// Выборочная проверка режима белых списков (БС)
+	checkWhitelistEnabled := envBool("CHECK_WHITELIST", false)
+	wlProbes := splitCSV(os.Getenv("WL_PROBES"))
+	if len(wlProbes) == 0 {
+		wlProbes = []string{"1.1.1.1:443", "8.8.8.8:443"}
+	}
+
 	engine := scanner.NewEngine(nil)
 	httpClient := &http.Client{Timeout: 15 * time.Second}
 
-	log.Printf("asic-site-agent (asic-rs FFI) запущен: tag=%s cidrs=%v -> %s (опрос %dс, скан %dм)",
-		siteTag, cidrs, serverURL, pollSec, scanMins)
+	log.Printf("asic-site-agent (asic-rs FFI) запущен: tag=%s cidrs=%v -> %s (опрос %dс, скан %dм, check_wl=%v)",
+		siteTag, cidrs, serverURL, pollSec, scanMins, checkWhitelistEnabled)
 
 	knownIPs := engine.ScanSubnetsWithProgress(cidrs, nil)
 	log.Printf("первичный скан завершён, найдено устройств: %d", len(knownIPs))
@@ -72,9 +84,25 @@ func main() {
 		}
 
 		miners := engine.PollBatch(siteTag, knownIPs, user, pass, concurrency)
+
+		wlActive := false
+		var wlCheckedUnix int64
+		wlDetail := ""
+		if checkWhitelistEnabled {
+			wlActive, wlDetail = checkWhitelist(wlProbes)
+			wlCheckedUnix = time.Now().Unix()
+			if wlActive {
+				log.Printf("[whitelist] ACTIVE: %s", wlDetail)
+			}
+		}
+
 		payload := PushPayload{
-			SiteTag: siteTag,
-			Miners:  miners,
+			SiteTag:               siteTag,
+			Miners:                miners,
+			WhitelistCheckEnabled: checkWhitelistEnabled,
+			WhitelistActive:       wlActive,
+			WhitelistCheckedUnix:  wlCheckedUnix,
+			WhitelistDetail:       wlDetail,
 		}
 		raw, err := json.Marshal(payload)
 		if err != nil {
@@ -167,6 +195,24 @@ func main() {
 	}
 }
 
+func probeTCP(addr string, timeout time.Duration) bool {
+	conn, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func checkWhitelist(probes []string) (bool, string) {
+	for _, addr := range probes {
+		if probeTCP(addr, 2500*time.Millisecond) {
+			return false, "Обычный режим (внешний контур доступен)"
+		}
+	}
+	return true, "Внешний контур недоступен, релей доступен"
+}
+
 func splitCSV(raw string) []string {
 	var out []string
 	for _, p := range strings.Split(raw, ",") {
@@ -176,6 +222,18 @@ func splitCSV(raw string) []string {
 		}
 	}
 	return out
+}
+
+func envBool(key string, def bool) bool {
+	s := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch s {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return def
+	}
 }
 
 func envInt(key string, def, minVal, maxVal int) int {
