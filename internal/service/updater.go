@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	AppVersion   = "3.0.44"
+	AppVersion   = "3.0.45"
 	GitHubRepo   = "ph4n70m1984/asic-monitor-v3"
 	UpdateAPIURL = "https://api.github.com/repos/" + GitHubRepo + "/releases/latest"
 )
