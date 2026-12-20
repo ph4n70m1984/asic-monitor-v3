@@ -22,9 +22,10 @@ const cmdStatusTTLSec int64 = 600 // хранить статусы выполн�
 type PendingCommand struct {
 	ID      string          `json:"id"`
 	IP      string          `json:"ip"`
-	Action  string          `json:"action"`            // pause | resume | restart | set_pools
+	Action  string          `json:"action"`            // pause | resume | restart | set_pools | relay_action
 	Pools   json.RawMessage `json:"pools,omitempty"`   // массив пулов для set_pools
 	Restart bool            `json:"restart,omitempty"` // перезагрузка после смены пулов
+	Relay   json.RawMessage `json:"relay,omitempty"`   // параметры реле для relay_action
 }
 
 type CommandStatus struct {
@@ -74,6 +75,7 @@ type CommandRequest struct {
 	Action  string          `json:"action"`
 	Pools   json.RawMessage `json:"pools,omitempty"`
 	Restart bool            `json:"restart,omitempty"`
+	Relay   json.RawMessage `json:"relay,omitempty"`
 }
 
 type persistedSiteSnapshot struct {
@@ -575,15 +577,20 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 
 		ip := strings.TrimSpace(req.IP)
 		action := strings.ToLower(strings.TrimSpace(req.Action))
-		validAction := action == "pause" || action == "resume" || action == "restart" || action == "set_pools"
-		if ip == "" || !validAction {
+		validAction := action == "pause" || action == "resume" || action == "restart" || action == "set_pools" || action == "relay_action"
+		if !validAction || (action != "relay_action" && ip == "") {
 			log.Printf("cmd: INVALID site=%s ip=%q action=%q", siteTag, ip, action)
-			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid ip or action (pause|resume|restart|set_pools)"})
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "invalid ip or action (pause|resume|restart|set_pools|relay_action)"})
 			return
 		}
 		if action == "set_pools" && (len(req.Pools) == 0 || strings.TrimSpace(string(req.Pools)) == "null" || strings.TrimSpace(string(req.Pools)) == "[]") {
 			log.Printf("cmd: EMPTY_POOLS site=%s ip=%q", siteTag, ip)
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "pools array is required for set_pools"})
+			return
+		}
+		if action == "relay_action" && (len(req.Relay) == 0 || strings.TrimSpace(string(req.Relay)) == "null") {
+			log.Printf("cmd: EMPTY_RELAY site=%s ip=%q", siteTag, ip)
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "relay payload is required for relay_action"})
 			return
 		}
 
@@ -594,6 +601,7 @@ func (s *RelayServer) handleClientSites(w http.ResponseWriter, r *http.Request) 
 			Action:  action,
 			Pools:   req.Pools,
 			Restart: req.Restart,
+			Relay:   req.Relay,
 		}
 
 		lockStart := time.Now()

@@ -16,12 +16,23 @@ import (
 	"asic-monitor/internal/scanner"
 )
 
+type RelayPayload struct {
+	Protocol      string `json:"protocol"`        // ewelink_lan | tuya_local
+	IP            string `json:"ip"`              // локальный IP автомата
+	DeviceID      string `json:"device_id"`       // ID устройства
+	LocalKey      string `json:"local_key"`       // локальный ключ
+	Channel       int    `json:"channel"`         // канал реле (0, 1...)
+	Action        string `json:"action"`          // on | off | cycle
+	CycleDelaySec int    `json:"cycle_delay_sec"` // пауза в выключенном состоянии для cycle
+}
+
 type PendingCommand struct {
 	ID      string               `json:"id"`
 	IP      string               `json:"ip"`
-	Action  string               `json:"action"`            // pause | resume | restart | set_pools
+	Action  string               `json:"action"`            // pause | resume | restart | set_pools | relay_action
 	Pools   []scanner.PoolConfig `json:"pools,omitempty"`   // заполняется для set_pools
 	Restart bool                 `json:"restart,omitempty"` // перезагрузка после смены пулов
+	Relay   *RelayPayload        `json:"relay,omitempty"`   // заполняется для relay_action
 }
 
 type PushPayload struct {
@@ -177,6 +188,31 @@ func main() {
 					var pr PushResponse
 					if json.Unmarshal(body, &pr) == nil && len(pr.Commands) > 0 {
 						for _, cmd := range pr.Commands {
+							if cmd.Action == "relay_action" {
+								if cmd.Relay == nil {
+									err := fmt.Errorf("пустой payload relay для команды %s", cmd.ID)
+									log.Printf("[cmd:relay] FAIL id=%s err=%v", cmd.ID, err)
+									sendCommandAck(httpClient, serverURL, siteTag, apiKey, cmd.ID, err)
+									continue
+								}
+
+								r := cmd.Relay
+								log.Printf("[cmd:relay] START id=%s proto=%s ip=%s dev=%s ch=%d action=%s cycle_delay=%ds",
+									cmd.ID, r.Protocol, r.IP, r.DeviceID, r.Channel, r.Action, r.CycleDelaySec)
+
+								startAct := time.Now()
+								execErr := executeRelayAction(httpClient, *r)
+								if execErr != nil {
+									log.Printf("[cmd:relay] FAIL id=%s proto=%s ip=%s action=%s dur=%v err=%v",
+										cmd.ID, r.Protocol, r.IP, r.Action, time.Since(startAct), execErr)
+								} else {
+									log.Printf("[cmd:relay] OK id=%s proto=%s ip=%s action=%s dur=%v",
+										cmd.ID, r.Protocol, r.IP, r.Action, time.Since(startAct))
+								}
+								sendCommandAck(httpClient, serverURL, siteTag, apiKey, cmd.ID, execErr)
+								continue
+							}
+
 							var (
 								makeName, firmware, apiVer string
 								found                      bool
@@ -248,6 +284,87 @@ func main() {
 
 		time.Sleep(time.Duration(pollSec) * time.Second)
 	}
+}
+
+func executeRelayAction(client *http.Client, r RelayPayload) error {
+	setState := func(on bool) error {
+		switch strings.ToLower(strings.TrimSpace(r.Protocol)) {
+		case "ewelink_lan":
+			return ewelinkLANSwitch(client, r.IP, r.DeviceID, r.LocalKey, r.Channel, on)
+		case "tuya_local":
+			return tuyaLocalSwitch(r.IP, r.DeviceID, r.LocalKey, r.Channel, on)
+		default:
+			return fmt.Errorf("неизвестный протокол реле: %q", r.Protocol)
+		}
+	}
+
+	switch strings.ToLower(strings.TrimSpace(r.Action)) {
+	case "on":
+		return setState(true)
+	case "off":
+		return setState(false)
+	case "cycle":
+		delay := r.CycleDelaySec
+		if delay <= 0 {
+			delay = 15
+		}
+		if err := setState(false); err != nil {
+			return fmt.Errorf("ошибка отключения в cycle: %w", err)
+		}
+		log.Printf("[cmd:relay] cycle: ожидание %dс перед включением %s...", delay, r.IP)
+		time.Sleep(time.Duration(delay) * time.Second)
+		if err := setState(true); err != nil {
+			return fmt.Errorf("ошибка повторного включения в cycle: %w", err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("неизвестное действие реле: %q", r.Action)
+	}
+}
+
+// ewelinkLANSwitch отправляет команду включения/выключения по локальному HTTP API Sonoff (порт 8081).
+// Для устройств в DIY-режиме работает без шифрования.
+func ewelinkLANSwitch(client *http.Client, ip, deviceID, _ string, _ int, on bool) error {
+	state := "off"
+	if on {
+		state = "on"
+	}
+	body, err := json.Marshal(map[string]any{
+		"deviceid": deviceID,
+		"data": map[string]string{
+			"switch": state,
+		},
+	})
+	if err != nil {
+		return err
+	}
+
+	url := fmt.Sprintf("http://%s:8081/zeroconf/switch", strings.TrimSpace(ip))
+	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("ewelink_lan POST %s: %w", url, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("ewelink_lan HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+	}
+	return nil
+}
+
+// tuyaLocalSwitch — точка подключения локального TCP-протокола Tuya (порт 6668, v3.3/v3.4).
+func tuyaLocalSwitch(ip, deviceID, localKey string, channel int, on bool) error {
+	if strings.TrimSpace(ip) == "" || strings.TrimSpace(deviceID) == "" || strings.TrimSpace(localKey) == "" {
+		return fmt.Errorf("tuya_local: не заполнены ip, device_id или local_key")
+	}
+	return fmt.Errorf("tuya_local (ip=%s, dev=%s, ch=%d, on=%v): протокол v3.3/v3.4 ещё не подключён", ip, deviceID, channel, on)
 }
 
 func probeTCP(addr string, timeout time.Duration) bool {
