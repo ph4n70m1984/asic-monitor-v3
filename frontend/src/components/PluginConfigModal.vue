@@ -29,12 +29,22 @@ export interface PluginManifest {
 export interface SiteOption {
   id: string
   name: string
+  site_tag?: string
 }
 
 interface PoolRuleRow {
   site_id: string
   stratums: string
   worker: string
+}
+
+interface RelayRuleRow {
+  site_id: string
+  protocol: 'tuya_local' | 'ewelink_lan'
+  ip: string
+  device_id: string
+  local_key: string
+  channel: number
 }
 
 const props = defineProps<{
@@ -50,6 +60,7 @@ const emit = defineEmits<{
 
 const form = ref<Record<string, any>>({})
 const poolRules = ref<PoolRuleRow[]>([])
+const relayRules = ref<RelayRuleRow[]>([])
 
 const parsePoolRules = (raw: string): PoolRuleRow[] => {
   const rows: PoolRuleRow[] = []
@@ -87,6 +98,52 @@ const removePoolRule = (idx: number) => {
   poolRules.value.splice(idx, 1)
 }
 
+const parseRelayRules = (raw: string): RelayRuleRow[] => {
+  const rows: RelayRuleRow[] = []
+  for (const line of String(raw || '').split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+    const parts = trimmed.split('|').map(p => p.trim())
+    if (parts.length < 5) continue
+    const proto = parts[1].toLowerCase() === 'ewelink_lan' ? 'ewelink_lan' : 'tuya_local'
+    const ch = Number(parts[5])
+    rows.push({
+      site_id: parts[0],
+      protocol: proto,
+      ip: parts[2] || '',
+      device_id: parts[3] || '',
+      local_key: parts[4] || '',
+      channel: Number.isFinite(ch) ? ch : 0
+    })
+  }
+  return rows
+}
+
+const serializeRelayRules = (rows: RelayRuleRow[]): string => {
+  return rows
+    .filter(r => r.site_id.trim() !== '' && r.ip.trim() !== '' && r.device_id.trim() !== '')
+    .map(r =>
+      `${r.site_id.trim()} | ${r.protocol} | ${r.ip.trim()} | ${r.device_id.trim()} | ${r.local_key.trim()} | ${Number.isFinite(Number(r.channel)) ? Number(r.channel) : 0}`
+    )
+    .join('\n')
+}
+
+const addRelayRule = () => {
+  const defaultSiteId = props.sites && props.sites.length > 0 ? props.sites[0].id : ''
+  relayRules.value.push({
+    site_id: defaultSiteId,
+    protocol: 'tuya_local',
+    ip: '',
+    device_id: '',
+    local_key: '',
+    channel: 0
+  })
+}
+
+const removeRelayRule = (idx: number) => {
+  relayRules.value.splice(idx, 1)
+}
+
 watch(() => props.plugin, (p) => {
   if (!p) return
   const next: Record<string, any> = {}
@@ -97,8 +154,13 @@ watch(() => props.plugin, (p) => {
 
   if (p.id === 'pool-guard') {
     poolRules.value = parsePoolRules(next.rules || '')
+    relayRules.value = []
+  } else if (p.id === 'power-relay') {
+    relayRules.value = parseRelayRules(next.rules || '')
+    poolRules.value = []
   } else {
     poolRules.value = []
+    relayRules.value = []
   }
 }, { immediate: true })
 
@@ -134,6 +196,8 @@ const onSave = () => {
   const payload = { ...form.value }
   if (props.plugin.id === 'pool-guard') {
     payload.rules = serializePoolRules(poolRules.value)
+  } else if (props.plugin.id === 'power-relay') {
+    payload.rules = serializeRelayRules(relayRules.value)
   }
   emit('save', props.plugin.id, payload)
   emit('close')
@@ -244,6 +308,114 @@ const onSave = () => {
               </button>
             </div>
 
+            <!-- Визуальный конструктор автоматов для power-relay -->
+            <div v-else-if="plugin.id === 'power-relay' && f.key === 'rules'" class="space-y-2.5 pt-1">
+              <div
+                v-if="relayRules.length === 0"
+                class="p-3 rounded-xl border border-dashed text-center text-xs opacity-60"
+                :class="theme === 'light' ? 'border-slate-300 bg-slate-50' : 'border-zinc-700 bg-[#121316]'"
+              >
+                Автоматы не добавлены — управление питанием не настроено
+              </div>
+
+              <div
+                v-for="(rule, idx) in relayRules"
+                :key="idx"
+                class="p-3 rounded-xl border space-y-2"
+                :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <select
+                    v-model="rule.site_id"
+                    class="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-xs font-bold"
+                    :class="theme === 'light' ? 'bg-white border-slate-300 text-slate-900' : 'bg-[#1a1b1e] border-zinc-700 text-zinc-100'"
+                  >
+                    <option disabled value="">Выберите площадку...</option>
+                    <option v-for="st in (sites || [])" :key="st.id" :value="st.id">
+                      {{ st.name }}{{ st.site_tag ? ` (${st.site_tag})` : '' }}
+                    </option>
+                  </select>
+
+                  <select
+                    v-model="rule.protocol"
+                    class="px-2 py-1.5 rounded-lg border text-xs font-bold shrink-0"
+                    :class="theme === 'light' ? 'bg-white border-slate-300 text-slate-900' : 'bg-[#1a1b1e] border-zinc-700 text-zinc-100'"
+                  >
+                    <option value="tuya_local">Smart Life (Tuya)</option>
+                    <option value="ewelink_lan">eWeLink (Sonoff)</option>
+                  </select>
+
+                  <button
+                    type="button"
+                    @click="removeRelayRule(idx)"
+                    class="w-7 h-7 rounded-lg border text-xs font-bold text-red-500 hover:bg-red-500/15 transition shrink-0"
+                    :class="theme === 'light' ? 'border-slate-300' : 'border-zinc-700'"
+                    title="Удалить автомат"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                  <div class="space-y-1">
+                    <span class="block text-[10px] font-bold uppercase opacity-60">IP автомата</span>
+                    <input
+                      v-model="rule.ip"
+                      type="text"
+                      placeholder="192.168.1.50"
+                      class="w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono"
+                      :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#1a1b1e] border-zinc-700'"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <span class="block text-[10px] font-bold uppercase opacity-60">Device ID</span>
+                    <input
+                      v-model="rule.device_id"
+                      type="text"
+                      placeholder="bf123456"
+                      class="w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono"
+                      :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#1a1b1e] border-zinc-700'"
+                    />
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="col-span-2 space-y-1">
+                    <span class="block text-[10px] font-bold uppercase opacity-60">Local Key</span>
+                    <input
+                      v-model="rule.local_key"
+                      type="text"
+                      placeholder="localkey123"
+                      class="w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono"
+                      :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#1a1b1e] border-zinc-700'"
+                    />
+                  </div>
+                  <div class="space-y-1">
+                    <span class="block text-[10px] font-bold uppercase opacity-60">Канал</span>
+                    <input
+                      v-model.number="rule.channel"
+                      type="number"
+                      min="0"
+                      placeholder="0"
+                      class="w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono"
+                      :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#1a1b1e] border-zinc-700'"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                @click="addRelayRule"
+                class="w-full py-2 rounded-xl border border-dashed text-xs font-extrabold transition"
+                :class="theme === 'light'
+                  ? 'border-emerald-400 text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                  : 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20'"
+              >
+                + Добавить умный автомат
+              </button>
+            </div>
+
             <!-- Чипы выбора площадок для поля site_ids -->
             <div v-else-if="f.key === 'site_ids' && sites && sites.length > 0" class="flex flex-wrap gap-2 pt-1">
               <button
@@ -293,7 +465,7 @@ const onSave = () => {
               class="w-full px-3 py-2 rounded-xl border text-sm font-mono"
               :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'" />
 
-            <p v-if="f.help && !(plugin.id === 'pool-guard' && f.key === 'rules')" class="text-[11px] opacity-60">{{ f.help }}</p>
+            <p v-if="f.help && !((plugin.id === 'pool-guard' || plugin.id === 'power-relay') && f.key === 'rules')" class="text-[11px] opacity-60">{{ f.help }}</p>
           </template>
         </div>
       </div>
