@@ -30,7 +30,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
@@ -128,7 +128,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
@@ -204,7 +204,7 @@ jobs:
 
           # .AppImage
           rm -rf "$APPDIR"
-          mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/lib" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
+          mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/lib" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps" "${APPDIR}/usr/share/metainfo"
           cp "${BIN_DIR}/${APP_NAME}" "${APPDIR}/usr/bin/${APP_NAME}"
           if [ -f "${BIN_DIR}/libasic_rs_ffi.so" ]; then
             cp "${BIN_DIR}/libasic_rs_ffi.so" "${APPDIR}/usr/bin/libasic_rs_ffi.so"
@@ -218,6 +218,21 @@ jobs:
             cp build/appicon.png "${APPDIR}/asic-monitor.png"
             cp build/appicon.png "${APPDIR}/usr/share/icons/hicolor/256x256/apps/asic-monitor.png"
           fi
+
+          cat > "${APPDIR}/usr/share/metainfo/asic-monitor.appdata.xml" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <component type="desktop-application">
+            <id>asic-monitor</id>
+            <name>ASIC Monitor</name>
+            <summary>Self-hosted ASIC miner monitoring and control</summary>
+            <metadata_license>CC0-1.0</metadata_license>
+            <project_license>MIT</project_license>
+            <launchable type="desktop-id">asic-monitor.desktop</launchable>
+            <releases>
+              <release version="${VERSION}" date="$(date +%Y-%m-%d)"/>
+            </releases>
+          </component>
+          EOF
 
           cat > "${APPDIR}/AppRun" <<'EOF'
           #!/usr/bin/env bash
@@ -263,7 +278,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
@@ -509,10 +524,11 @@ jobs:
           version: 0.13.0
 
       - name: Cache Zig artifacts
+        continue-on-error: true
         uses: actions/cache@v5
         with:
           path: ~/.cache/zig
-          key: zig-0.13.0-musl-arm64-v2
+          key: zig-0.13.0-musl-arm64-v3
 
       - name: Create zig cc/c++ wrappers for musl
         run: |
