@@ -990,7 +990,7 @@ const handleImportJSON = async () => {
       >
         <div class="flex items-center justify-between gap-2">
           <p class="text-xs" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
-            Экспорт и импорт площадок, VPN, паролей вендоров и уставок в JSON
+            Экспорт и импорт площадок, VPN, паролей вендоров, уставок и плагинов в JSON
           </p>
           <button
             type="button"

@@ -18,20 +18,38 @@ type ConfigBackup struct {
 	VendorCredentials scanner.VendorCredentials `json:"vendor_credentials"`
 	VPNProfiles       []VPNProfileConfig        `json:"vpn_profiles"`
 	Sites             []SiteConfig              `json:"sites"`
+	PluginStates      map[string]bool           `json:"plugin_states,omitempty"`
+	PluginConfigs     map[string]map[string]any `json:"plugin_configs,omitempty"`
 }
 
 func (s *FarmService) ExportConfigJSON() (string, error) {
 	s.mu.RLock()
 	vpnsCopy := append([]VPNProfileConfig(nil), s.vpns...)
 	sitesCopy := append([]SiteConfig(nil), s.sites...)
+
+	pluginStatesCopy := make(map[string]bool, len(s.pluginStates))
+	for k, v := range s.pluginStates {
+		pluginStatesCopy[k] = v
+	}
+	pluginConfigsCopy := make(map[string]map[string]any, len(s.pluginConfigs))
+	for id, cfg := range s.pluginConfigs {
+		inner := make(map[string]any, len(cfg))
+		for k, v := range cfg {
+			inner[k] = v
+		}
+		pluginConfigsCopy[id] = inner
+	}
+
 	backup := ConfigBackup{
-		Version:           1,
+		Version:           2,
 		Thresholds:        s.thresholds,
 		Polling:           s.pollingSettings,
 		PushSettings:      s.pushSettings,
 		VendorCredentials: s.vendorCreds,
 		VPNProfiles:       vpnsCopy,
 		Sites:             sitesCopy,
+		PluginStates:      pluginStatesCopy,
+		PluginConfigs:     pluginConfigsCopy,
 	}
 	s.mu.RUnlock()
 
@@ -111,7 +129,27 @@ func (s *FarmService) ImportConfigJSON(rawJSON string) error {
 		s.mu.Unlock()
 		return fmt.Errorf("не удалось сохранить sites.json: %w", err)
 	}
+
+	hasPlugins := b.PluginStates != nil || b.PluginConfigs != nil
+	if b.PluginStates != nil {
+		s.pluginStates = b.PluginStates
+	}
+	if b.PluginConfigs != nil {
+		s.pluginConfigs = b.PluginConfigs
+	}
+	if hasPlugins {
+		s.savePluginsLocked()
+	}
 	s.mu.Unlock()
+
+	if hasPlugins && s.pluginMgr != nil {
+		for id, cfg := range b.PluginConfigs {
+			_ = s.pluginMgr.UpdateConfig(id, cfg)
+		}
+		for id, enabled := range b.PluginStates {
+			_ = s.pluginMgr.SetEnabled(id, enabled)
+		}
+	}
 
 	if s.engine != nil {
 		s.engine.SetVendorCredentials(b.VendorCredentials)
@@ -130,7 +168,7 @@ func (s *FarmService) ImportConfigJSON(rawJSON string) error {
 	default:
 	}
 
-	s.addLog(fmt.Sprintf("Импортирован бэкап настроек: площадок %d, VPN %d", len(b.Sites), len(b.VPNProfiles)))
+	s.addLog(fmt.Sprintf("Импортирован бэкап настроек: площадок %d, VPN %d, плагинов %d", len(b.Sites), len(b.VPNProfiles), len(b.PluginStates)))
 	s.emitStateForce()
 	return nil
 }
