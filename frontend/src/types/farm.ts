@@ -63,3 +63,9 @@ export interface SiteGroupView extends BaseSiteGroupView {
   whitelist_checked_unix?: number
   whitelist_detail?: string
 }
+export interface PushSettings {
+  enabled: boolean
+  offlineDelayMins: number
+  cooldownMins: number
+  notifyWhitelist?: boolean
+}

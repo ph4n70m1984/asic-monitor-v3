@@ -35,3 +35,4 @@ target/
 Thumbs.db
 *.log
 *.tmp
+deploy-agents.bat

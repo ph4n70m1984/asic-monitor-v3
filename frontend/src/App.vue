@@ -22,6 +22,13 @@ import type {
   UpdateCheckResult
 } from './types/farm'
 
+const WL_NOTIFY_STORAGE_KEY = 'asic_notify_wl'
+
+const loadNotifyWhitelistPref = (): boolean => {
+  const raw = localStorage.getItem(WL_NOTIFY_STORAGE_KEY)
+  return raw === null ? true : raw === 'true'
+}
+
 const theme = ref<'dark' | 'light'>((localStorage.getItem('asic_theme') as 'dark' | 'light') || 'light')
 const activeTab = ref<'farm' | 'sites' | 'logs' | 'settings'>('farm')
 const filter = ref<'all' | 'alarm' | 'offline' | 'hot' | 'paused'>('all')
@@ -57,6 +64,9 @@ const updateStatusMsg = ref('')
 const updateErrorMsg = ref('')
 const testPushMsg = ref('')
 
+// Память последнего состояния режима БС по площадкам (чтобы пуш приходил только при смене)
+const lastWhitelistState = new Map<string, boolean>()
+
 const toggleTheme = () => {
   theme.value = theme.value === 'dark' ? 'light' : 'dark'
   localStorage.setItem('asic_theme', theme.value)
@@ -88,7 +98,8 @@ const thresholdsForm = ref<MonitorThresholds>({
 const pushForm = ref<PushSettings>({
   enabled: true,
   offlineDelayMins: 5,
-  cooldownMins: 15
+  cooldownMins: 15,
+  notifyWhitelist: loadNotifyWhitelistPref()
 })
 
 const pollingForm = ref<PollingSettings>({
@@ -318,6 +329,46 @@ const syncAndroidDutyService = (enabled: boolean) => {
   wailsBridge.startForegroundService(JSON.stringify({ title, text }))
 }
 
+const checkWhitelistTransitions = (sites: any[]) => {
+  if (!pushForm.value.enabled || pushForm.value.notifyWhitelist === false) {
+    for (const s of sites) {
+      if (s?.id && s.whitelist_check_enabled) {
+        lastWhitelistState.set(s.id, Boolean(s.whitelist_active))
+      }
+    }
+    return
+  }
+
+  for (const s of sites) {
+    if (!s?.id || !s.whitelist_check_enabled) continue
+    const nowActive = Boolean(s.whitelist_active)
+    const prevActive = lastWhitelistState.get(s.id)
+
+    // На самом первом опросе просто запоминаем текущее состояние без спама
+    if (prevActive === undefined) {
+      lastWhitelistState.set(s.id, nowActive)
+      continue
+    }
+
+    if (prevActive !== nowActive) {
+      lastWhitelistState.set(s.id, nowActive)
+      if (nowActive) {
+        sendNativePush({
+          title: `🛡 Режим БС: ${s.name}`,
+          body: s.whitelist_detail || 'Внешний контур недоступен, релей доступен',
+          color: '#7C3AED'
+        })
+      } else {
+        sendNativePush({
+          title: `🟢 БС снят: ${s.name}`,
+          body: 'Связь с внешним контуром восстановлена',
+          color: '#16A34A'
+        })
+      }
+    }
+  }
+}
+
 const applyState = (raw: any) => {
   if (!raw || typeof raw !== 'object') return
   state.value = {
@@ -326,6 +377,7 @@ const applyState = (raw: any) => {
     logs: Array.isArray(raw.logs) ? raw.logs : [],
     sites: Array.isArray(raw.sites) ? raw.sites : []
   }
+  checkWhitelistTransitions(state.value.sites)
   if (pollingForm.value.duty_mode) {
     syncAndroidDutyService(true)
   }
@@ -470,7 +522,8 @@ const loadInitial = async () => {
         pushForm.value = {
           enabled: ps.enabled ?? true,
           offlineDelayMins: ps.offlineDelayMins ?? 5,
-          cooldownMins: ps.cooldownMins || 15
+          cooldownMins: ps.cooldownMins || 15,
+          notifyWhitelist: loadNotifyWhitelistPref()
         }
       }
     } catch {}
@@ -649,8 +702,22 @@ const savePollingSettings = async (val: PollingSettings) => {
 }
 
 const savePushSettings = async (val: PushSettings) => {
-  pushForm.value = { ...val }
-  await Call.ByName('asic-monitor/internal/service.FarmService.SavePushSettings', val)
+  const notifyWL = val.notifyWhitelist ?? true
+  localStorage.setItem(WL_NOTIFY_STORAGE_KEY, String(notifyWL))
+
+  pushForm.value = {
+    enabled: val.enabled,
+    offlineDelayMins: val.offlineDelayMins,
+    cooldownMins: val.cooldownMins,
+    notifyWhitelist: notifyWL
+  }
+
+  // В Go-бэкенд отправляем только существующие поля структуры PushSettings
+  await Call.ByName('asic-monitor/internal/service.FarmService.SavePushSettings', {
+    enabled: val.enabled,
+    offlineDelayMins: val.offlineDelayMins,
+    cooldownMins: val.cooldownMins
+  })
 }
 
 const openAddVPN = () => { editingVPN.value = null; vpnModalOpen.value = true }

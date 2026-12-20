@@ -95,7 +95,10 @@ const pollingSavedMsg = ref(false)
 const scanPresets = [0, 2, 5, 15, 30]
 const pollPresets = [10, 30, 60, 120]
 
-const pushForm = ref<PushSettings>({ ...props.push })
+const pushForm = ref<PushSettings>({
+  ...props.push,
+  notifyWhitelist: props.push.notifyWhitelist ?? true
+})
 const pushSavedMsg = ref(false)
 const offlinePresets = [1, 3, 5, 10, 15]
 
@@ -125,7 +128,12 @@ watch(() => props.vendorCreds, (v) => {
   }
 }, { deep: true })
 watch(() => props.polling, (v) => { pollingForm.value = { ...v } }, { deep: true })
-watch(() => props.push, (v) => { pushForm.value = { ...v } }, { deep: true })
+watch(() => props.push, (v) => {
+  pushForm.value = {
+    ...v,
+    notifyWhitelist: v.notifyWhitelist ?? true
+  }
+}, { deep: true })
 
 // Описание категорий для главного экрана настроек и поиска
 const sections = computed(() => {
@@ -157,9 +165,9 @@ const sections = computed(() => {
       id: 'push' as SettingsSection,
       title: 'Уведомления (Push)',
       subtitle: pushForm.value.enabled
-        ? `Вкл • задержка ${pushForm.value.offlineDelayMins} мин`
+        ? `Вкл • задержка ${pushForm.value.offlineDelayMins} мин${pushForm.value.notifyWhitelist !== false ? ' • БС' : ''}`
         : 'Выключены',
-      keywords: 'push пуш уведомления алерт оффлайн задержка повтор кулдаун тест',
+      keywords: 'push пуш уведомления алерт оффлайн задержка повтор кулдаун тест бс белый список whitelist',
       badge: pushForm.value.enabled ? 'Вкл' : 'Выкл',
       badgeCls: pushForm.value.enabled
         ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
@@ -253,7 +261,8 @@ const onSavePush = () => {
   const payload: PushSettings = {
     enabled: pushForm.value.enabled,
     offlineDelayMins: Math.max(0, Number(pushForm.value.offlineDelayMins) || 0),
-    cooldownMins: Math.max(1, Number(pushForm.value.cooldownMins) || 15)
+    cooldownMins: Math.max(1, Number(pushForm.value.cooldownMins) || 15),
+    notifyWhitelist: pushForm.value.notifyWhitelist ?? true
   }
   pushForm.value = { ...payload }
   emit('save-push', payload)
@@ -822,6 +831,26 @@ const handleImportJSON = async () => {
             v-model="pushForm.enabled"
             type="checkbox"
             class="w-5 h-5 accent-emerald-600 rounded cursor-pointer"
+          />
+        </label>
+
+        <label
+          class="flex items-center justify-between gap-3 p-3 rounded-xl border cursor-pointer select-none"
+          :class="[
+            theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800',
+            { 'opacity-50 pointer-events-none': !pushForm.enabled }
+          ]"
+        >
+          <div class="min-w-0">
+            <div class="text-sm font-bold">Уведомлять о режиме БС</div>
+            <div class="text-[11px]" :class="theme === 'light' ? 'text-slate-500' : 'text-zinc-400'">
+              Пуш при включении или снятии режима белых списков на площадке
+            </div>
+          </div>
+          <input
+            v-model="pushForm.notifyWhitelist"
+            type="checkbox"
+            class="w-5 h-5 accent-violet-600 rounded cursor-pointer shrink-0"
           />
         </label>
 
