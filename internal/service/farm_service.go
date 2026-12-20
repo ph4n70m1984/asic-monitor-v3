@@ -57,6 +57,7 @@ type FarmService struct {
 	pluginStates        map[string]bool
 	pluginConfigs       map[string]map[string]any
 	pluginMgr           *plugins.Manager
+	powerRelay          *plugins.PowerRelayPlugin
 	lastEmitUnix        int64
 	cancel              context.CancelFunc
 }
@@ -215,6 +216,8 @@ func (s *FarmService) ServiceStartup(ctx context.Context, _ application.ServiceO
 	arCfg := s.pluginConfigs["auto-reboot"]
 	pgEnabled := s.pluginStates["pool-guard"]
 	pgCfg := s.pluginConfigs["pool-guard"]
+	prEnabled := s.pluginStates["power-relay"]
+	prCfg := s.pluginConfigs["power-relay"]
 	s.mu.RUnlock()
 
 	s.pluginMgr.Register(
@@ -232,6 +235,14 @@ func (s *FarmService) ServiceStartup(ctx context.Context, _ application.ServiceO
 		pgEnabled,
 		pgCfg,
 	)
+
+	s.powerRelay = plugins.NewPowerRelay()
+	s.pluginMgr.Register(
+		s.powerRelay,
+		prEnabled,
+		prCfg,
+	)
+
 	s.addLog(fmt.Sprintf("Плагинов зарегистрировано: %d", len(s.pluginMgr.ListManifests())))
 
 	go s.backgroundLoop(loopCtx)

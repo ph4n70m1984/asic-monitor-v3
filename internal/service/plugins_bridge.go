@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"asic-monitor/internal/plugins"
 )
@@ -81,4 +83,27 @@ func (s *FarmService) SavePluginConfig(id string, cfg map[string]any) error {
 		return nil
 	}
 	return s.pluginMgr.UpdateConfig(id, cfg)
+}
+
+func (s *FarmService) HasSitePowerRelay(siteID string) bool {
+	if s.powerRelay == nil {
+		return false
+	}
+	_, ok := s.powerRelay.GetRule(siteID)
+	return ok
+}
+
+func (s *FarmService) ControlSitePowerRelay(siteID, action string) error {
+	if s.powerRelay == nil {
+		return fmt.Errorf("плагин power-relay не инициализирован")
+	}
+	act := plugins.RelayAction(strings.ToLower(strings.TrimSpace(action)))
+	if act != plugins.RelayActionOn && act != plugins.RelayActionOff && act != plugins.RelayActionCycle {
+		return fmt.Errorf("недопустимое действие: %s (on|off|cycle)", action)
+	}
+	return s.powerRelay.Execute(context.Background(), siteID, act, func(rule plugins.RelayRule, a plugins.RelayAction, cycleDelaySec int) error {
+		// TODO: здесь вызов relay_action через relay-server -> site-agent
+		// или локальный вызов eWeLink LAN / Tuya Local для direct/WG площадок
+		return fmt.Errorf("драйвер %s ещё не подключён", rule.Protocol)
+	})
 }
