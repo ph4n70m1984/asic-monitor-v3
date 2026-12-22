@@ -12,6 +12,15 @@ import (
 	"asic-monitor/internal/scanner"
 )
 
+var sharedRelayClient = &http.Client{
+	Timeout: 8 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        32,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     60 * time.Second,
+	},
+}
+
 type relaySiteSnapshotResponse struct {
 	OK                    bool                  `json:"ok"`
 	SiteTag               string                `json:"site_tag"`
@@ -65,8 +74,7 @@ func (s *FarmService) pollSiteFromRelay(site SiteConfig) {
 	}
 	req.Header.Set("X-API-Key", apiKey)
 
-	client := &http.Client{Timeout: 12 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := sharedRelayClient.Do(req)
 	if err != nil {
 		s.addLog(fmt.Sprintf("[%s] Relay API недоступен (%s): %v", site.Name, serverURL, err))
 		return
@@ -255,7 +263,7 @@ func (s *FarmService) sendRelayPayload(site SiteConfig, reqBody relayCommandRequ
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-API-Key", apiKey)
 
-	client := &http.Client{Timeout: timeout}
+	client := &http.Client{Timeout: timeout, Transport: sharedRelayClient.Transport}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("ошибка отправки команды на relay: %w", err)
@@ -284,7 +292,7 @@ func (s *FarmService) waitRelayCommandAck(site SiteConfig, cmdID, action, ip str
 	apiKey := strings.TrimSpace(site.APIKey)
 	url := fmt.Sprintf("%s/api/v1/client/sites/%s/commands/%s", serverURL, siteTag, cmdID)
 
-	client := &http.Client{Timeout: 6 * time.Second}
+	client := &http.Client{Timeout: 6 * time.Second, Transport: sharedRelayClient.Transport}
 	deadline := time.Now().Add(45 * time.Second)
 	lastStatus := "queued"
 

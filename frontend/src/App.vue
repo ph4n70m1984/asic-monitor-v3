@@ -98,6 +98,7 @@ let unsubCmdStatus: (() => void) | null = null
 let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null
 let periodicUpdateTimer: ReturnType<typeof setInterval> | null = null
 let lastDutySummary = ''
+let lastResumeSyncAt = 0
 
 const toggleTheme = () => {
   theme.value = theme.value === 'dark' ? 'light' : 'dark'
@@ -213,6 +214,27 @@ const applyState = (raw: any) => {
   if (pollingForm.value.duty_mode) syncAndroidDutyService(true)
 }
 
+const syncStateOnResume = async () => {
+  if (document.visibilityState !== 'visible') return
+  const now = Date.now()
+  if (now - lastResumeSyncAt < 5000) return
+  lastResumeSyncAt = now
+
+  try {
+    const fresh = await FarmService.GetDashboardState()
+    applyState(fresh)
+
+    const nowSec = Math.floor(now / 1000)
+    const sites = state.value.sites || []
+    const needsPoll = sites.some(s => isSiteStale(s) || !s.updated_unix || (nowSec - s.updated_unix) > 60)
+    if (needsPoll) {
+      await Call.ByName('asic-monitor/internal/service.FarmService.TriggerPollNow')
+    }
+  } catch (err) {
+    console.warn('resume sync error:', err)
+  }
+}
+
 const sendNativePush = (payload: any) => {
   const data = Array.isArray(payload) ? payload[0] : payload
   if (!data) return
@@ -322,6 +344,12 @@ onMounted(async () => {
   })
   unsubPush = Events.On('app:push_notification', (ev: any) => sendNativePush(ev?.data !== undefined ? ev.data : ev))
   unsubCmdStatus = Events.On('farm:command_status', (ev: any) => handleCommandStatus(ev?.data !== undefined ? ev.data : ev))
+
+  document.addEventListener('visibilitychange', syncStateOnResume)
+  window.addEventListener('focus', syncStateOnResume)
+  window.addEventListener('pageshow', syncStateOnResume)
+  window.addEventListener('online', syncStateOnResume)
+
   startupUpdateTimer = setTimeout(() => checkUpdates(true), 3000)
   periodicUpdateTimer = setInterval(() => checkUpdates(true), 6 * 60 * 60 * 1000)
 })
@@ -330,6 +358,10 @@ onUnmounted(() => {
   if (startupUpdateTimer) clearTimeout(startupUpdateTimer)
   if (periodicUpdateTimer) clearInterval(periodicUpdateTimer)
   if (cmdToastTimer) clearTimeout(cmdToastTimer)
+  document.removeEventListener('visibilitychange', syncStateOnResume)
+  window.removeEventListener('focus', syncStateOnResume)
+  window.removeEventListener('pageshow', syncStateOnResume)
+  window.removeEventListener('online', syncStateOnResume)
   unsubState?.(); unsubBatch?.(); unsubScan?.(); unsubUpdate?.(); unsubPush?.(); unsubCmdStatus?.()
 })
 

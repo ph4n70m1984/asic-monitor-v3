@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"asic-monitor/internal/notify"
@@ -41,6 +42,12 @@ func (s *FarmService) currentLoopDurations() (pollDur, scanDur time.Duration, sc
 		scanEnabled = false
 	}
 	return pollDur, scanDur, scanEnabled
+}
+
+// TriggerPollNow позволяет фронтенду (например, при возврате на экран Android)
+// неблокирующе инициировать свежий опрос всех площадок.
+func (s *FarmService) TriggerPollNow() {
+	go s.pollAllKnown()
 }
 
 func (s *FarmService) backgroundLoop(ctx context.Context) {
@@ -310,6 +317,7 @@ func (s *FarmService) pollSiteStreaming(site SiteConfig, ips []string) {
 
 func (s *FarmService) discoverAllSites() {
 	if !s.scanMu.TryLock() {
+		s.addLog("Пропуск планового скана: предыдущая операция ещё выполняется")
 		return
 	}
 	defer s.scanMu.Unlock()
@@ -318,9 +326,22 @@ func (s *FarmService) discoverAllSites() {
 	sitesCopy := append([]SiteConfig(nil), s.sites...)
 	s.mu.RUnlock()
 
+	var wg sync.WaitGroup
 	for _, site := range sitesCopy {
+		if !site.Enabled {
+			continue
+		}
+		if site.VPNMode == "server" {
+			wg.Add(1)
+			go func(st SiteConfig) {
+				defer wg.Done()
+				s.pollSiteFromRelay(st)
+			}(site)
+			continue
+		}
 		s.scanSingleSiteLocked(site)
 	}
+	wg.Wait()
 }
 
 func (s *FarmService) RescanSite(siteID string) {
@@ -366,6 +387,7 @@ func (s *FarmService) RescanSite(siteID string) {
 
 func (s *FarmService) pollAllKnown() {
 	if !s.scanMu.TryLock() {
+		s.addLog("Пропуск тика опроса: предыдущий опрос или скан ещё выполняется")
 		return
 	}
 	defer s.scanMu.Unlock()
@@ -393,12 +415,17 @@ func (s *FarmService) pollAllKnown() {
 	}
 	s.mu.RUnlock()
 
+	var wg sync.WaitGroup
 	for _, site := range sitesCopy {
 		if !site.Enabled {
 			continue
 		}
 		if site.VPNMode == "server" {
-			s.pollSiteFromRelay(site)
+			wg.Add(1)
+			go func(st SiteConfig) {
+				defer wg.Done()
+				s.pollSiteFromRelay(st)
+			}(site)
 			continue
 		}
 		ips := ipsMap[site.ID]
@@ -407,6 +434,7 @@ func (s *FarmService) pollAllKnown() {
 		}
 		s.pollSiteStreaming(site, ips)
 	}
+	wg.Wait()
 
 	state := s.GetDashboardState()
 	if s.push != nil {
