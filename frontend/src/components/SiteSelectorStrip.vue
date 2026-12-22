@@ -152,7 +152,7 @@ const problemSites = computed(() => props.sites.filter(isSiteProblem))
       </div>
     </button>
 
-    <div v-if="problemSites.length > 0" class="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+    <div v-if="problemSites.length > 0" class="flex flex-wrap items-center gap-1.5">
       <button
         v-if="selectedSiteId !== 'all'"
         type="button"
@@ -191,8 +191,3 @@ const problemSites = computed(() => props.sites.filter(isSiteProblem))
     </div>
   </section>
 </template>
-
-<style scoped>
-.no-scrollbar { scrollbar-width: none; }
-.no-scrollbar::-webkit-scrollbar { display: none; }
-</style>
