@@ -465,7 +465,7 @@ jobs:
           path: bin/asic-monitor-android-arm64-signed.apk
 
   build-ios-ipa:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       IOS_BUILD_TYPE: ${{ github.event.inputs.ios_build_type || 'unsigned' }}
