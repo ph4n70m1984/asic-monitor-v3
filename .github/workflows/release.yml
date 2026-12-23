@@ -487,17 +487,17 @@ jobs:
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Setup Rust & iOS target
+      - name: Setup Rust & iOS targets
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-apple-ios
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
 
-      - name: Cache Rust (iOS arm64)
+      - name: Cache Rust (iOS arm64 & sim)
         if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: third_party/asic-rs -> target
-          key: ios-arm64-v1
+          key: ios-arm64-sim-v1
 
       - name: Install Wails v3 CLI
         run: go install github.com/wailsapp/wails/v3/cmd/wails3@latest
@@ -508,14 +508,22 @@ jobs:
           npm ci
           npm run build
 
-      - name: Build Rust FFI for iOS (aarch64-apple-ios)
+      - name: Build Rust FFI for iOS (device)
         if: hashFiles('third_party/asic-rs/Cargo.toml') != '' && env.IOS_BUILD_TYPE != 'simulator'
         working-directory: third_party/asic-rs
         env:
           IPHONEOS_DEPLOYMENT_TARGET: "15.0"
         run: cargo build --release --target aarch64-apple-ios -p asic-rs-ffi
 
-      - name: Copy libasic_rs_ffi.a for Go/CGO
+      - name: Build Rust FFI for iOS Simulator (arm64)
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != '' && (env.IOS_BUILD_TYPE == 'simulator' || github.event_name == 'push')
+        working-directory: third_party/asic-rs
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        run: cargo build --release --target aarch64-apple-ios-sim -p asic-rs-ffi
+
+      - name: Copy libasic_rs_ffi.a for Go/CGO (device)
+        if: env.IOS_BUILD_TYPE != 'simulator'
         shell: bash
         run: |
           set -euo pipefail
@@ -525,26 +533,6 @@ jobs:
           if [ -f "$RUST_LIB" ]; then
             cp "$RUST_LIB" "$GO_FFI_DIR/libasic_rs_ffi.a"
           fi
-
-      - name: Build iOS Simulator .app (no certs)
-        if: env.IOS_BUILD_TYPE == 'simulator'
-        shell: bash
-        run: |
-          set -euo pipefail
-          RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          VERSION="${RAW_TAG#v}"
-          mkdir -p bin
-
-          wails3 task ios:package IOS_PLATFORM=simulator \
-            PACKAGE_MANAGER=npm \
-            VERSION="$VERSION"
-
-          APP_PATH=$(find bin build/ios -name "*.app" -maxdepth 4 2>/dev/null | head -n 1)
-          if [ -z "$APP_PATH" ]; then
-            echo "ERROR: Simulator .app bundle not found in bin or build/ios"
-            exit 1
-          fi
-          zip -r "bin/asic-monitor-ios-simulator.app.zip" "$APP_PATH"
 
       - name: Build unsigned iOS .ipa (no certs)
         if: env.IOS_BUILD_TYPE == 'unsigned'
@@ -571,6 +559,32 @@ jobs:
           cp -R "$APP_PATH" Payload/
           zip -r "bin/asic-monitor-ios-arm64-unsigned.ipa" Payload
           rm -rf Payload
+
+      - name: Build iOS Simulator .app (no certs)
+        if: env.IOS_BUILD_TYPE == 'simulator' || github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${RAW_TAG#v}"
+
+          RUST_SIM_LIB="third_party/asic-rs/target/aarch64-apple-ios-sim/release/libasic_rs_ffi.a"
+          GO_FFI_DIR="third_party/asic-rs/go/asic_go/lib_ios/arm64"
+          mkdir -p "$GO_FFI_DIR" bin
+          if [ -f "$RUST_SIM_LIB" ]; then
+            cp "$RUST_SIM_LIB" "$GO_FFI_DIR/libasic_rs_ffi.a"
+          fi
+
+          wails3 task ios:package IOS_PLATFORM=simulator \
+            PACKAGE_MANAGER=npm \
+            VERSION="$VERSION"
+
+          APP_PATH=$(find bin build/ios -name "*.app" -maxdepth 4 2>/dev/null | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: Simulator .app bundle not found in bin or build/ios"
+            exit 1
+          fi
+          zip -r "bin/asic-monitor-ios-simulator.app.zip" "$APP_PATH"
 
       - name: Build signed iOS .ipa (with Apple Secrets)
         if: env.IOS_BUILD_TYPE == 'ipa'
