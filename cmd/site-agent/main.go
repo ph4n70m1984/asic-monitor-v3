@@ -132,6 +132,9 @@ func main() {
 	log.Printf("первичный скан завершён, найдено устройств: %d", len(knownIPs))
 	lastScan := time.Now()
 
+	var lastWLActive bool
+	var lastWLChanged time.Time
+
 	for {
 		if time.Since(lastScan) >= time.Duration(scanMins)*time.Minute || len(knownIPs) == 0 {
 			found := engine.ScanSubnetsWithProgress(cidrs, nil)
@@ -148,10 +151,22 @@ func main() {
 		var wlCheckedUnix int64
 		wlDetail := ""
 		if checkWhitelistEnabled {
+			now := time.Now()
+			wlCheckedUnix = now.Unix()
 			wlActive, wlDetail = checkWhitelist(wlProbes)
-			wlCheckedUnix = time.Now().Unix()
+
+			// Фиксируем момент переключения БС (вкл <-> выкл)
+			if lastWLChanged.IsZero() || wlActive != lastWLActive {
+				lastWLActive = wlActive
+				lastWLChanged = now
+			}
+
+			ts := lastWLChanged.Format("15:04:05")
 			if wlActive {
+				wlDetail = fmt.Sprintf("Включён с %s • %s", ts, wlDetail)
 				log.Printf("[whitelist] ACTIVE: %s", wlDetail)
+			} else {
+				wlDetail = fmt.Sprintf("Выключен с %s • %s", ts, wlDetail)
 			}
 		}
 
