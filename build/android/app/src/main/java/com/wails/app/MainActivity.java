@@ -326,6 +326,17 @@ public class MainActivity extends AppCompatActivity {
     public void installApk(final String filePath) {
         runOnUiThread(() -> {
             try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        && !getPackageManager().canRequestPackageInstalls()) {
+                    Intent settingsIntent = new Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName())
+                    );
+                    settingsIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(settingsIntent);
+                    return;
+                }
+
                 File file = new File(filePath);
                 if (!file.exists()) {
                     Log.e(TAG, "installApk: file not found: " + filePath);
@@ -346,7 +357,6 @@ public class MainActivity extends AppCompatActivity {
             }
         });
     }
-
     public void showColoredNotification(final String title, final String body, final String hexColor) {
         runOnUiThread(() -> {
             try {

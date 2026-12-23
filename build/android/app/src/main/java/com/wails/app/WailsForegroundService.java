@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
@@ -19,6 +20,7 @@ import androidx.core.app.NotificationCompat;
  * активными при свёрнутом приложении и выключенном экране Android.
  */
 public class WailsForegroundService extends android.app.Service {
+    private static final String TAG = "WailsFGS";
     public static final String ACTION_START = "com.wails.app.FGS_START";
     public static final String ACTION_STOP = "com.wails.app.FGS_STOP";
     private static final String CHANNEL_ID = "asic_duty_monitor";
@@ -106,10 +108,17 @@ public class WailsForegroundService extends android.app.Service {
                 .setContentIntent(contentIntent)
                 .build();
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        } else {
-            startForeground(NOTIFICATION_ID, n);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(NOTIFICATION_ID, n);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "startForeground failed", e);
+            releaseWakeLock();
+            stopSelf();
+            return START_NOT_STICKY;
         }
 
         return START_STICKY;
