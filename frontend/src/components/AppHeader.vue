@@ -16,7 +16,7 @@ const emit = defineEmits<{
 
 <template>
   <header
-    class="sticky top-0 z-30 px-4 pt-3 pb-2.5 flex items-center justify-between gap-2 transition-colors"
+    class="sticky top-0 z-30 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2.5 flex items-center justify-between gap-2 transition-colors"
     :class="theme === 'light' ? 'bg-[#f4f6f9]/95 backdrop-blur-xs' : 'bg-[#121316]/95 backdrop-blur-xs'"
   >
     <div class="flex items-center gap-2.5 min-w-0">

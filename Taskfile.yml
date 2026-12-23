@@ -1,5 +1,12 @@
 version: '3'
 
+vars:
+  APP_NAME: "asic-monitor"
+  BIN_DIR: "bin"
+
+includes:
+  ios: ./build/ios/Taskfile.yml
+
 tasks:
   generate:
     cmds:

@@ -12,7 +12,7 @@ const emit = defineEmits<{
 
 <template>
   <nav
-    class="fixed bottom-0 inset-x-0 z-30 border-t grid grid-cols-4 py-2 px-1"
+    class="fixed bottom-0 inset-x-0 z-30 border-t grid grid-cols-4 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] px-1"
     :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#18191d] border-zinc-800'"
   >
     <button

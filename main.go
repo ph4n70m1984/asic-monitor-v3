@@ -5,8 +5,6 @@ import (
 	"io/fs"
 	"log"
 
-	"asic-monitor/internal/service"
-
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -20,8 +18,7 @@ func main() {
 		return
 	}
 
-	notifier, extraServices := createNotifier()
-	farmSvc := service.NewFarmService(notifier)
+	farmSvc, extraServices := newFarmServiceWithNotifier()
 
 	services := []application.Service{
 		application.NewService(farmSvc),

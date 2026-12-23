@@ -1,0 +1,15 @@
+version: '3'
+
+info:
+  companyName: "ASIC Monitor"
+  productName: "ASIC Monitor"
+  productIdentifier: "com.asicmonitor.app"
+  description: "ASIC Mining Fleet Monitor"
+  copyright: "(c) 2026"
+  version: "3.0.0"
+
+ios:
+  bundleID: "com.asicmonitor.app"
+  displayName: "ASIC Monitor"
+  version: "3.0.0"
+  company: "ASIC Monitor"

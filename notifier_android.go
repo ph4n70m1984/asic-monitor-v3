@@ -3,11 +3,12 @@
 package main
 
 import (
+	"asic-monitor/internal/service"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
-func createNotifier() (*notifications.NotificationService, []application.Service) {
-	// Не регистрируем Linux D-Bus NotificationService на Android
-	return nil, nil
+func newFarmServiceWithNotifier() (*service.FarmService, []application.Service) {
+	// На Android не регистрируем Linux D-Bus NotificationService
+	return service.NewFarmService(nil), nil
 }

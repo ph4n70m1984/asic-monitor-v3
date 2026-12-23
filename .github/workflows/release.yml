@@ -1,4 +1,4 @@
-name: Build Release (EXE, Linux, APK, Agents, Relay)
+name: Build Release (EXE, Linux, APK, iOS, Agents, Relay)
 
 on:
   push:
@@ -455,6 +455,94 @@ jobs:
           name: android-apk
           path: bin/asic-monitor-android-arm64-signed.apk
 
+  build-ios-ipa:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Setup Rust & iOS target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+
+      - name: Cache Rust (iOS arm64)
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: third_party/asic-rs -> target
+          key: ios-arm64-v1
+
+      - name: Install Wails v3 CLI
+        run: go install github.com/wailsapp/wails/v3/cmd/wails3@latest
+
+      - name: Build Frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Rust FFI for iOS (aarch64-apple-ios)
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+        working-directory: third_party/asic-rs
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        run: cargo build --release --target aarch64-apple-ios -p asic-rs-ffi
+
+      - name: Copy libasic_rs_ffi.a for Go/CGO
+        shell: bash
+        run: |
+          set -euo pipefail
+          RUST_LIB="third_party/asic-rs/target/aarch64-apple-ios/release/libasic_rs_ffi.a"
+          GO_FFI_DIR="third_party/asic-rs/go/asic_go/lib_ios/arm64"
+          mkdir -p "$GO_FFI_DIR" bin
+          if [ -f "$RUST_LIB" ]; then
+            cp "$RUST_LIB" "$GO_FFI_DIR/libasic_rs_ffi.a"
+          fi
+
+      - name: Build unsigned iOS .app & package .ipa
+        shell: bash
+        run: |
+          set -euo pipefail
+          RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${RAW_TAG#v}"
+          mkdir -p bin
+
+          wails3 task ios:package IOS_PLATFORM=device \
+            VERSION="$VERSION" \
+            CODE_SIGNING_ALLOWED=NO
+
+          APP_PATH=$(find build/ios -name "*.app" -maxdepth 4 | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: .app bundle not found in build/ios"
+            exit 1
+          fi
+
+          rm -rf Payload
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r "bin/asic-monitor-ios-arm64-unsigned.ipa" Payload
+          rm -rf Payload
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v5
+        with:
+          name: ios-ipa
+          path: bin/asic-monitor-ios-arm64-unsigned.ipa
+
   build-agent-linux-amd64:
     runs-on: ubuntu-latest
     steps:
@@ -644,6 +732,7 @@ jobs:
       - build-windows-exe
       - build-linux-desktop
       - build-android-apk
+      - build-ios-ipa
       - build-agent-linux-amd64
       - build-agent-openwrt-arm64
       - build-relay
@@ -669,6 +758,7 @@ jobs:
             release_assets/linux-desktop/asic-monitor_*_x86_64.AppImage
             release_assets/linux-desktop/libasic_rs_ffi.so
             release_assets/android-apk/asic-monitor-android-arm64-signed.apk
+            release_assets/ios-ipa/asic-monitor-ios-arm64-unsigned.ipa
             release_assets/agent-linux-amd64/site-agent-linux-amd64
             release_assets/agent-openwrt-arm64/site-agent-linux-arm64
             release_assets/relay-server/relay-server-linux-amd64
