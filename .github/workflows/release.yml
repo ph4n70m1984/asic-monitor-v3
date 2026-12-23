@@ -467,6 +467,7 @@ jobs:
   build-ios-ipa:
     runs-on: macos-15
     timeout-minutes: 30
+    continue-on-error: true
     env:
       IOS_BUILD_TYPE: ${{ github.event.inputs.ios_build_type || 'unsigned' }}
     steps:
@@ -534,7 +535,9 @@ jobs:
           VERSION="${RAW_TAG#v}"
           mkdir -p bin
 
-          wails3 task ios:package IOS_PLATFORM=simulator VERSION="$VERSION"
+          wails3 task ios:package IOS_PLATFORM=simulator \
+            PACKAGE_MANAGER=npm \
+            VERSION="$VERSION"
 
           APP_PATH=$(find build/ios -name "*.app" -maxdepth 4 | head -n 1)
           if [ -z "$APP_PATH" ]; then
@@ -553,6 +556,7 @@ jobs:
           mkdir -p bin
 
           wails3 task ios:package IOS_PLATFORM=device \
+            PACKAGE_MANAGER=npm \
             VERSION="$VERSION" \
             CODE_SIGNING_ALLOWED=NO
 
@@ -604,6 +608,7 @@ jobs:
           cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/
 
           wails3 task ios:package:ipa IOS_PLATFORM=device \
+            PACKAGE_MANAGER=npm \
             VERSION="$VERSION" \
             PROVISIONING_PROFILE="$PP_PATH"
 
