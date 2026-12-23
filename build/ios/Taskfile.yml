@@ -103,6 +103,12 @@ tasks:
         if [ ! -f "$MAIN_M" ]; then
           MAIN_M=build/ios/main.m
         fi
+        RUST_FFI_LIB=""
+        if [ -f "third_party/asic-rs/go/asic_go/lib_ios/arm64/libasic_rs_ffi.a" ]; then
+          RUST_FFI_LIB="third_party/asic-rs/go/asic_go/lib_ios/arm64/libasic_rs_ffi.a"
+        elif [ -f "third_party/asic-rs/target/aarch64-apple-ios/release/libasic_rs_ffi.a" ]; then
+          RUST_FFI_LIB="third_party/asic-rs/target/aarch64-apple-ios/release/libasic_rs_ffi.a"
+        fi
         xcrun -sdk {{.IOS_SDK}} clang \
           -target {{.IOS_TARGET}} \
           -isysroot {{.SDK_PATH}} \
@@ -112,9 +118,9 @@ tasks:
           -framework LocalAuthentication -framework UserNotifications \
           -framework AVFoundation \
           -framework CoreLocation -framework CoreMotion -framework SystemConfiguration \
-          -lresolv \
+          -lresolv -lc++ \
           -o "{{.BIN_DIR}}/{{.APP_NAME | lower}}" \
-          "$MAIN_M" -Wl,-force_load,"{{.BIN_DIR}}/{{.APP_NAME}}.a"
+          "$MAIN_M" -Wl,-force_load,"{{.BIN_DIR}}/{{.APP_NAME}}.a" $RUST_FFI_LIB
 
   create:app:bundle:
     summary: Creates an iOS `.app` bundle
