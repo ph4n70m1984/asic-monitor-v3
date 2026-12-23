@@ -10,6 +10,15 @@ on:
         description: 'Release tag (e.g. v3.0.3)'
         required: true
         default: 'v3.0.3'
+      ios_build_type:
+        description: 'iOS build type (unsigned — без подписи, simulator — .app для симулятора, ipa — с подписью Apple из Secrets)'
+        required: false
+        default: 'unsigned'
+        type: choice
+        options:
+          - unsigned
+          - simulator
+          - ipa
 
 permissions:
   contents: write
@@ -457,6 +466,9 @@ jobs:
 
   build-ios-ipa:
     runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      IOS_BUILD_TYPE: ${{ github.event.inputs.ios_build_type || 'unsigned' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -496,7 +508,7 @@ jobs:
           npm run build
 
       - name: Build Rust FFI for iOS (aarch64-apple-ios)
-        if: hashFiles('third_party/asic-rs/Cargo.toml') != ''
+        if: hashFiles('third_party/asic-rs/Cargo.toml') != '' && env.IOS_BUILD_TYPE != 'simulator'
         working-directory: third_party/asic-rs
         env:
           IPHONEOS_DEPLOYMENT_TARGET: "15.0"
@@ -513,7 +525,26 @@ jobs:
             cp "$RUST_LIB" "$GO_FFI_DIR/libasic_rs_ffi.a"
           fi
 
-      - name: Build unsigned iOS .app & package .ipa
+      - name: Build iOS Simulator .app (no certs)
+        if: env.IOS_BUILD_TYPE == 'simulator'
+        shell: bash
+        run: |
+          set -euo pipefail
+          RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${RAW_TAG#v}"
+          mkdir -p bin
+
+          wails3 task ios:package IOS_PLATFORM=simulator VERSION="$VERSION"
+
+          APP_PATH=$(find build/ios -name "*.app" -maxdepth 4 | head -n 1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: Simulator .app bundle not found in build/ios"
+            exit 1
+          fi
+          zip -r "bin/asic-monitor-ios-simulator.app.zip" "$APP_PATH"
+
+      - name: Build unsigned iOS .ipa (no certs)
+        if: env.IOS_BUILD_TYPE == 'unsigned'
         shell: bash
         run: |
           set -euo pipefail
@@ -537,11 +568,61 @@ jobs:
           zip -r "bin/asic-monitor-ios-arm64-unsigned.ipa" Payload
           rm -rf Payload
 
-      - name: Upload iOS IPA artifact
+      - name: Build signed iOS .ipa (with Apple Secrets)
+        if: env.IOS_BUILD_TYPE == 'ipa'
+        env:
+          APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_PROVISION_BASE64: ${{ secrets.APPLE_PROVISION_BASE64 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$APPLE_CERT_BASE64" ] || [ -z "$APPLE_PROVISION_BASE64" ]; then
+            echo "ERROR: add APPLE_CERT_BASE64, APPLE_CERT_PASSWORD and APPLE_PROVISION_BASE64 to repository Secrets."
+            exit 1
+          fi
+
+          RAW_TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${RAW_TAG#v}"
+          mkdir -p bin
+
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          KEYCHAIN_PASS=$(openssl rand -base64 16)
+          CERT_PATH="$RUNNER_TEMP/cert.p12"
+          PP_PATH="$RUNNER_TEMP/profile.mobileprovision"
+
+          echo "$APPLE_CERT_BASE64" | base64 --decode > "$CERT_PATH"
+          echo "$APPLE_PROVISION_BASE64" | base64 --decode > "$PP_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          cp "$PP_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/
+
+          wails3 task ios:package:ipa IOS_PLATFORM=device \
+            VERSION="$VERSION" \
+            PROVISIONING_PROFILE="$PP_PATH"
+
+          IPA_PATH=$(find build/ios -name "*.ipa" | head -n 1)
+          if [ -z "$IPA_PATH" ]; then
+            echo "ERROR: Signed .ipa not found in build/ios"
+            exit 1
+          fi
+          cp "$IPA_PATH" "bin/asic-monitor-ios-arm64-signed.ipa"
+
+      - name: Upload iOS artifact
         uses: actions/upload-artifact@v5
         with:
           name: ios-ipa
-          path: bin/asic-monitor-ios-arm64-unsigned.ipa
+          path: |
+            bin/asic-monitor-ios-arm64-unsigned.ipa
+            bin/asic-monitor-ios-arm64-signed.ipa
+            bin/asic-monitor-ios-simulator.app.zip
+          if-no-files-found: error
 
   build-agent-linux-amd64:
     runs-on: ubuntu-latest
@@ -758,7 +839,7 @@ jobs:
             release_assets/linux-desktop/asic-monitor_*_x86_64.AppImage
             release_assets/linux-desktop/libasic_rs_ffi.so
             release_assets/android-apk/asic-monitor-android-arm64-signed.apk
-            release_assets/ios-ipa/asic-monitor-ios-arm64-unsigned.ipa
+            release_assets/ios-ipa/*
             release_assets/agent-linux-amd64/site-agent-linux-amd64
             release_assets/agent-openwrt-arm64/site-agent-linux-arm64
             release_assets/relay-server/relay-server-linux-amd64
