@@ -62,6 +62,16 @@ const form = ref<Record<string, any>>({})
 const poolRules = ref<PoolRuleRow[]>([])
 const relayRules = ref<RelayRuleRow[]>([])
 
+const onFieldFocus = (event: FocusEvent) => {
+  const target = event.target as HTMLElement | null
+  if (!target) return
+  const tag = target.tagName
+  if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return
+  setTimeout(() => {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, 300)
+}
+
 const parsePoolRules = (raw: string): PoolRuleRow[] => {
   const rows: PoolRuleRow[] = []
   for (const line of String(raw || '').split('\n')) {
@@ -205,25 +215,39 @@ const onSave = () => {
 </script>
 
 <template>
-  <div v-if="plugin" class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" @click.self="emit('close')">
+  <div
+    v-if="plugin"
+    class="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+    @click.self="emit('close')"
+  >
     <div
-      class="w-full max-w-md rounded-2xl border p-4 space-y-4 shadow-xl"
+      class="w-full max-w-md max-h-[90dvh] flex flex-col rounded-2xl border p-4 gap-4 shadow-xl"
       :class="theme === 'light' ? 'bg-white border-slate-200 text-slate-900' : 'bg-[#1a1b1e] border-zinc-800 text-zinc-100'"
     >
-      <div class="flex items-start justify-between gap-2">
+      <div class="flex items-start justify-between gap-2 shrink-0">
         <div>
           <h3 class="font-extrabold text-base">{{ plugin.name }}</h3>
           <p class="text-xs opacity-60">v{{ plugin.version }} • {{ plugin.description }}</p>
         </div>
-        <button type="button" @click="emit('close')" class="w-8 h-8 rounded-lg border text-xs opacity-70 hover:opacity-100"
-          :class="theme === 'light' ? 'border-slate-200' : 'border-zinc-700'">✕</button>
+        <button
+          type="button"
+          @click="emit('close')"
+          class="w-8 h-8 rounded-lg border text-xs opacity-70 hover:opacity-100 shrink-0"
+          :class="theme === 'light' ? 'border-slate-200' : 'border-zinc-700'"
+        >✕</button>
       </div>
 
-      <div class="space-y-3 max-h-[65vh] overflow-y-auto pr-1">
+      <div
+        class="space-y-3 flex-1 min-h-0 overflow-y-auto pr-1 pb-6 scroll-pb-6"
+        @focusin="onFieldFocus"
+      >
         <div v-for="f in plugin.fields" :key="f.key" class="space-y-1">
           <!-- Bool -->
-          <label v-if="f.type === 'bool'" class="flex items-center justify-between gap-3 p-2.5 rounded-xl border cursor-pointer"
-            :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
+          <label
+            v-if="f.type === 'bool'"
+            class="flex items-center justify-between gap-3 p-2.5 rounded-xl border cursor-pointer"
+            :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
+          >
             <span class="text-xs font-bold">{{ f.label }}</span>
             <input v-model="form[f.key]" type="checkbox" class="w-5 h-5 accent-emerald-600" />
           </label>
@@ -447,37 +471,61 @@ const onSave = () => {
               </button>
             </div>
 
-            <select v-else-if="f.type === 'select'" v-model="form[f.key]"
+            <select
+              v-else-if="f.type === 'select'"
+              v-model="form[f.key]"
               class="w-full px-3 py-2 rounded-xl border text-sm font-mono"
-              :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'">
+              :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'"
+            >
               <option v-for="opt in f.options" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
             </select>
 
-            <textarea v-else-if="f.type === 'textarea'" v-model="form[f.key]" rows="3" :placeholder="f.placeholder"
+            <textarea
+              v-else-if="f.type === 'textarea'"
+              v-model="form[f.key]"
+              rows="3"
+              :placeholder="f.placeholder"
               class="w-full px-3 py-2 rounded-xl border text-xs font-mono"
-              :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'" />
+              :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'"
+            />
 
-            <input v-else-if="f.type === 'number'" v-model.number="form[f.key]" type="number" :placeholder="f.placeholder"
+            <input
+              v-else-if="f.type === 'number'"
+              v-model.number="form[f.key]"
+              type="number"
+              :placeholder="f.placeholder"
               class="w-full px-3 py-2 rounded-xl border text-sm font-mono font-bold"
-              :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'" />
+              :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'"
+            />
 
-            <input v-else v-model="form[f.key]" :type="f.type === 'password' ? 'password' : 'text'" :placeholder="f.placeholder"
+            <input
+              v-else
+              v-model="form[f.key]"
+              :type="f.type === 'password' ? 'password' : 'text'"
+              :placeholder="f.placeholder"
               class="w-full px-3 py-2 rounded-xl border text-sm font-mono"
-              :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'" />
+              :class="theme === 'light' ? 'bg-white border-slate-300' : 'bg-[#121316] border-zinc-700'"
+            />
 
             <p v-if="f.help && !((plugin.id === 'pool-guard' || plugin.id === 'power-relay') && f.key === 'rules')" class="text-[11px] opacity-60">{{ f.help }}</p>
           </template>
         </div>
       </div>
 
-      <div class="flex gap-2 pt-1">
-        <button type="button" @click="emit('close')"
+      <div class="flex gap-2 pt-1 shrink-0">
+        <button
+          type="button"
+          @click="emit('close')"
           class="flex-1 py-2.5 rounded-xl border text-xs font-bold"
-          :class="theme === 'light' ? 'bg-slate-100 border-slate-300 text-slate-800' : 'bg-zinc-800 border-zinc-700 text-zinc-200'">
+          :class="theme === 'light' ? 'bg-slate-100 border-slate-300 text-slate-800' : 'bg-zinc-800 border-zinc-700 text-zinc-200'"
+        >
           Отмена
         </button>
-        <button type="button" @click="onSave"
-          class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold">
+        <button
+          type="button"
+          @click="onSave"
+          class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold"
+        >
           Сохранить
         </button>
       </div>

@@ -165,6 +165,7 @@ public class MainActivity extends AppCompatActivity {
             Insets insets = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars()
                     | WindowInsetsCompat.Type.displayCutout()
+                    | WindowInsetsCompat.Type.ime()
             );
             ViewGroup.LayoutParams rawLp = v.getLayoutParams();
             if (rawLp instanceof ViewGroup.MarginLayoutParams) {
