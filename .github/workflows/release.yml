@@ -584,7 +584,10 @@ jobs:
             echo "ERROR: Simulator .app bundle not found in bin or build/ios"
             exit 1
           fi
-          zip -r "bin/asic-monitor-ios-simulator.app.zip" "$APP_PATH"
+
+          APP_DIR=$(dirname "$APP_PATH")
+          APP_NAME=$(basename "$APP_PATH")
+          (cd "$APP_DIR" && zip -r "$GITHUB_WORKSPACE/bin/asic-monitor-ios-simulator.app.zip" "$APP_NAME")
 
       - name: Build signed iOS .ipa (with Apple Secrets)
         if: env.IOS_BUILD_TYPE == 'ipa'
