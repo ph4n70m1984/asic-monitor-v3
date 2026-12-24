@@ -554,10 +554,19 @@ jobs:
             exit 1
           fi
 
+          PLIST="$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable asic-monitor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.ph4n70m1984.asic-monitor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName ASIC Monitor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ASIC Monitor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$PLIST"
+          chmod +x "$APP_PATH/asic-monitor"
+
           rm -rf Payload
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -r "bin/asic-monitor-ios-arm64-unsigned.ipa" Payload
+          zip -r -y "bin/asic-monitor-ios-arm64-unsigned.ipa" Payload
           rm -rf Payload
 
       - name: Build iOS Simulator .app (no certs)
@@ -585,9 +594,24 @@ jobs:
             exit 1
           fi
 
+          PLIST="$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable asic-monitor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier io.github.ph4n70m1984.asic-monitor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName ASIC Monitor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ASIC Monitor" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$PLIST"
+          chmod +x "$APP_PATH/asic-monitor"
+
+          echo "=== Info.plist ==="
+          plutil -p "$PLIST" | grep -E "CFBundleExecutable|CFBundleIdentifier|CFBundleName|CFBundleDisplayName|CFBundleShortVersionString|MinimumOSVersion"
+          echo "=== Executable ==="
+          file "$APP_PATH/asic-monitor"
+          lipo -info "$APP_PATH/asic-monitor" || true
+
           APP_DIR=$(dirname "$APP_PATH")
           APP_NAME=$(basename "$APP_PATH")
-          (cd "$APP_DIR" && zip -r "$GITHUB_WORKSPACE/bin/asic-monitor-ios-simulator.app.zip" "$APP_NAME")
+          (cd "$APP_DIR" && zip -r -y "$GITHUB_WORKSPACE/bin/asic-monitor-ios-simulator.app.zip" "$APP_NAME")
 
       - name: Build signed iOS .ipa (with Apple Secrets)
         if: env.IOS_BUILD_TYPE == 'ipa'
