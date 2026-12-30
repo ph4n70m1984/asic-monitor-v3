@@ -10,6 +10,26 @@ on:
         description: 'Release tag (e.g. v3.1.0)'
         required: true
         default: 'v3.1.0'
+      build_desktop:
+        description: 'Build Tauri Desktop (Windows) + legacy bridge asic-monitor.exe'
+        type: boolean
+        default: true
+      build_agents:
+        description: 'Build site-agent (Linux amd64, OpenWrt arm64, Windows amd64)'
+        type: boolean
+        default: true
+      build_relay:
+        description: 'Build relay-server (Linux amd64, OpenWrt arm64, Windows amd64)'
+        type: boolean
+        default: true
+      build_web:
+        description: 'Build asic-web-rs (Linux amd64)'
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
@@ -17,7 +37,9 @@ permissions:
 jobs:
   # 1. Десктопное приложение Tauri 2 (Windows) + подпись + latest.json + legacy Go bridge
   build-tauri-windows:
+    if: github.event_name == 'push' || inputs.build_desktop
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -71,7 +93,9 @@ jobs:
 
   # 2. Агент площадок (Linux amd64)
   build-agent-linux-amd64:
+    if: github.event_name == 'push' || inputs.build_agents
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -106,7 +130,9 @@ jobs:
 
   # 3. Агент площадок (OpenWrt ARM64 musl, static + UPX)
   build-agent-openwrt-arm64:
+    if: github.event_name == 'push' || inputs.build_agents
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -150,9 +176,46 @@ jobs:
           name: agent-openwrt-arm64
           path: dist/agent/site-agent-linux-arm64
 
-  # 4. Relay-сервер (Linux amd64)
+  # 4. Агент площадок (Windows amd64)
+  build-agent-windows-amd64:
+    if: github.event_name == 'push' || inputs.build_agents
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust (agent windows amd64)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'asic-site-agent-rs -> target'
+          key: agent-rs-windows-amd64-v1
+
+      - name: Build asic-site-agent-rs (windows/amd64)
+        working-directory: asic-site-agent-rs
+        run: cargo build --release
+
+      - name: Prepare artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist\agent -Force | Out-Null
+          $bin = Get-ChildItem "asic-site-agent-rs\target\release\*.exe" | Select-Object -First 1
+          Copy-Item $bin.FullName -Destination "dist\agent\site-agent-windows-amd64.exe" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-windows-amd64
+          path: dist/agent/site-agent-windows-amd64.exe
+
+  # 5. Relay-сервер (Linux amd64)
   build-relay-linux-amd64:
+    if: github.event_name == 'push' || inputs.build_relay
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -182,9 +245,94 @@ jobs:
           name: relay-linux-amd64
           path: dist/relay/relay-server-linux-amd64
 
-  # 5. Веб-сервер (Linux amd64)
-  build-web-linux-amd64:
+  # 6. Relay-сервер (OpenWrt ARM64 musl, static + UPX)
+  build-relay-openwrt-arm64:
+    if: github.event_name == 'push' || inputs.build_relay
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust & aarch64-unknown-linux-musl
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Cache Rust (relay arm64 musl)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'asic-relay-rs -> target'
+          key: relay-rs-arm64-musl-v1
+
+      - name: Install deps & UPX
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build upx-ucl
+
+      - name: Setup Zig (for musl cross-compile)
+        uses: goto-bus-stop/setup-zig@v2
+        with:
+          version: 0.13.0
+
+      - name: Install cargo-zigbuild
+        run: cargo install cargo-zigbuild --locked
+
+      - name: Build static asic-relay-rs (aarch64-unknown-linux-musl)
+        working-directory: asic-relay-rs
+        run: cargo zigbuild --release --target aarch64-unknown-linux-musl
+
+      - name: Pack with UPX
+        run: |
+          mkdir -p dist/relay
+          BIN=$(find asic-relay-rs/target/aarch64-unknown-linux-musl/release -maxdepth 1 -type f -executable | head -n 1)
+          cp "$BIN" dist/relay/relay-server-linux-arm64
+          upx --best --lzma dist/relay/relay-server-linux-arm64 || true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: relay-openwrt-arm64
+          path: dist/relay/relay-server-linux-arm64
+
+  # 7. Relay-сервер (Windows amd64)
+  build-relay-windows-amd64:
+    if: github.event_name == 'push' || inputs.build_relay
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust (relay windows amd64)
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'asic-relay-rs -> target'
+          key: relay-rs-windows-amd64-v1
+
+      - name: Build asic-relay-rs (windows/amd64)
+        working-directory: asic-relay-rs
+        run: cargo build --release
+
+      - name: Prepare artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist\relay -Force | Out-Null
+          $bin = Get-ChildItem "asic-relay-rs\target\release\*.exe" | Select-Object -First 1
+          Copy-Item $bin.FullName -Destination "dist\relay\relay-server-windows-amd64.exe" -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: relay-windows-amd64
+          path: dist/relay/relay-server-windows-amd64.exe
+
+  # 8. Веб-сервер (Linux amd64)
+  build-web-linux-amd64:
+    if: github.event_name == 'push' || inputs.build_web
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -217,13 +365,18 @@ jobs:
           name: web-linux-amd64
           path: dist/web/asic-web-server-linux-amd64
 
-  # 6. Загрузка asic-monitor.exe (для миграции с Go) и остальных Rust-бинарников в тот же GitHub Release
+  # 9. Публикация всех успешно собранных артефактов в GitHub Release
   publish-extra-assets:
+    if: ${{ !cancelled() }}
+    timeout-minutes: 10
     needs:
       - build-tauri-windows
       - build-agent-linux-amd64
       - build-agent-openwrt-arm64
+      - build-agent-windows-amd64
       - build-relay-linux-amd64
+      - build-relay-openwrt-arm64
+      - build-relay-windows-amd64
       - build-web-linux-amd64
     runs-on: ubuntu-latest
     steps:
@@ -236,9 +389,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          fail_on_unmatched_files: false
           files: |
             release_assets/legacy-bridge-windows/asic-monitor.exe
             release_assets/agent-linux-amd64/site-agent-linux-amd64
             release_assets/agent-openwrt-arm64/site-agent-linux-arm64
+            release_assets/agent-windows-amd64/site-agent-windows-amd64.exe
             release_assets/relay-linux-amd64/relay-server-linux-amd64
+            release_assets/relay-openwrt-arm64/relay-server-linux-arm64
+            release_assets/relay-windows-amd64/relay-server-windows-amd64.exe
             release_assets/web-linux-amd64/asic-web-server-linux-amd64
