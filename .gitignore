@@ -35,6 +35,6 @@ target/
 Thumbs.db
 *.log
 *.tmp
-deploy-agents.bat
+deploy-agents.ps1
 deploy-web.ps1
 .env
