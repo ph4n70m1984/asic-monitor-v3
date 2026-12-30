@@ -2,56 +2,27 @@
 
 Все готовые сборки публикуются в разделе **GitHub Releases**.
 
-## Windows (x86_64)
+## Десктопный клиент (Windows, Tauri 2)
 
-1. Скачайте `asic-monitor.exe` и `asic_rs_ffi.dll`.
-2. Положите оба файла в **одну папку**.
-3. Запустите `asic-monitor.exe`.
+1. Скачайте установщик (`.msi` или `-setup.exe`) либо portable-файл `asic-monitor.exe` из последнего релиза.
+2. Запустите приложение.
+3. Если ранее использовалась старая Go-версия (`v3.0.59`), она при запуске сама увидит новый релиз (`v3.1.0+`), скачает `asic-monitor.exe`, заменит себя и перезапустится с автоматической миграцией `config.json`.
+4. Дальнейшие обновления приходят автоматически через верхнюю полоску **`UpdateBanner`** (с проверкой подписи `minisign`).
 
-## Linux (x86_64)
+## Сборка десктопа из исходников
 
-Для работы интерфейса требуются системные библиотеки GTK4, WebKitGTK 6.0 и `libnotify`.
+Требования: Node.js 20+, Rust (stable), WebView2 (на Windows).
 
-### Debian / Ubuntu (`.deb`)
-
-```bash
-sudo apt update
-sudo apt install ./asic-monitor_*_amd64.deb
+```powershell
+cd asic-desktop
+npm ci
+npm run build
+npx tauri build
 ```
 
-### Fedora / RHEL / Rocky (`.rpm`)
+## Развёртывание `asic-relay-rs`
 
-```bash
-sudo dnf install ./asic-monitor_*_x86_64.rpm
-```
-
-### Универсальный запуск (`.AppImage`)
-
-```bash
-chmod +x ./asic-monitor_*_amd64.AppImage
-./asic-monitor_*_amd64.AppImage
-```
-
-### Запуск из бинарника
-
-Скачайте `asic-monitor_*_linux_amd64` и `libasic_rs_ffi.so` в одну папку:
-
-```bash
-chmod +x ./asic-monitor_*_linux_amd64
-./asic-monitor_*_linux_amd64
-```
-
-## Android (ARM64)
-
-Скачайте `asic-monitor-android-arm64-signed.apk`.
-
-1. Разрешите установку из неизвестных источников и установите APK.
-2. В настройках Android откройте **О приложении → Расход заряда** и выберите **«Без ограничений»** (разрешить использование в фоновом режиме), а также выключите **«Приостановить работу в неактивный период»**.
-3. Внутри приложения включите **Настройки → Мониторинг и аварии → Режим «Дежурный»**.
-
-## Развёртывание `relay-server`
-
-### OpenWrt (ARM64, через procd)
+### OpenWrt (ARM64, musl + procd)
 
 Скопируйте `relay-server-linux-arm64` на роутер как `/usr/bin/relay-server` и выдайте права:
 
@@ -59,9 +30,9 @@ chmod +x ./asic-monitor_*_linux_amd64
 chmod +x /usr/bin/relay-server
 ```
 
-Создайте `/etc/relay-server/sites.json` со списком `site_tag: api_key` (пример в `CONFIGURATION.md`).
+Создайте `/etc/relay-server/sites.json` (пример в `CONFIGURATION.md`).
 
-Создайте `/etc/init.d/relay-server` (тихий запуск без логирования):
+Создайте `/etc/init.d/relay-server`:
 
 ```bash
 cat > /etc/init.d/relay-server << 'EOF'
@@ -84,74 +55,26 @@ start_service() {
     procd_close_instance
 }
 EOF
+
 chmod +x /etc/init.d/relay-server
-```
-
-Включите автозапуск и стартуйте службу:
-
-```bash
 /etc/init.d/relay-server enable
 /etc/init.d/relay-server restart
-ps | grep relay-server
 ```
 
-### Keenetic (Entware, aarch64)
+### Windows
 
-Убедитесь, что архитектура роутера — `aarch64` (`uname -m`).
+Скачайте `relay-server-windows-amd64.exe`, задайте переменные окружения `RELAY_SITES_FILE` (или `RELAY_SITE_KEYS`) и запустите бинарник.
 
-Положите бинарник в `/opt/bin/relay-server`, а конфиг — в `/opt/etc/relay-server/sites.json`.
+### Linux (amd64)
 
-Создайте `/opt/etc/init.d/S99relay-server`:
+Скачайте `relay-server-linux-amd64`, выдайте `chmod +x` и запустите как systemd-сервис с `RELAY_SITES_FILE`.
 
-```bash
-#!/bin/sh
+## Развёртывание `asic-site-agent-rs`
 
-ENABLED=yes
-PROCS=relay-server
-BIN="/opt/bin/relay-server"
-SITES_FILE="/opt/etc/relay-server/sites.json"
-PIDFILE="/opt/var/run/relay-server.pid"
+- **OpenWrt (ARM64):** скопируйте `site-agent-linux-arm64` в `/usr/bin/site-agent`, выдайте `chmod +x`, задайте `RELAY_URL`, `SITE_TAG`, `API_KEY`, `SITE_CIDR` и перезапустите службу.
+- **Linux (amd64):** используйте `site-agent-linux-amd64`.
+- **Windows (amd64):** используйте `site-agent-windows-amd64.exe`.
 
-start() {
-    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
-        echo "$PROCS already running"
-        return 0
-    fi
-    export RELAY_SITES_FILE="$SITES_FILE"
-    nohup "$BIN" >/dev/null 2>&1 &
-    echo $! > "$PIDFILE"
-}
+## Развёртывание `asic-web-rs`
 
-stop() {
-    if [ -f "$PIDFILE" ]; then
-        kill "$(cat "$PIDFILE")" 2>/dev/null
-        rm -f "$PIDFILE"
-    else
-        killall "$PROCS" 2>/dev/null
-    fi
-}
-
-case "$1" in
-    start)   start ;;
-    stop)    stop ;;
-    restart) stop; sleep 1; start ;;
-    *)       echo "Usage: $0 {start|stop|restart}" ;;
-esac
-```
-
-Запустите:
-
-```bash
-chmod +x /opt/bin/relay-server /opt/etc/init.d/S99relay-server
-/opt/etc/init.d/S99relay-server start
-```
-
-## Развёртывание `site-agent` (для `relay_action` и телеметрии)
-
-Скопируйте `site-agent-linux-arm64` на роутер площадки как `/usr/bin/site-agent` и выдайте права:
-
-```bash
-chmod +x /usr/bin/site-agent
-```
-
-Убедитесь, что в окружении агента заданы `RELAY_URL`, `SITE_TAG`, `API_KEY` и `SITE_CIDR`, а также перезапустите службу после обновления (для работы `relay_action` через `relay-server` и локального `ewelink_lan` на порту `8081`).
+Скачайте `asic-web-server-linux-amd64` из релиза (или соберите локально через `cargo build --release` в `asic-web-rs/`), настройте окружение и запустите через `systemd` / `nginx`.
