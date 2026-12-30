@@ -5,12 +5,14 @@ defineProps<{
   activeVpns: number
   hasVpnProfiles: boolean
   reconnectingVpn: boolean
+  showLogout?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'open-sites'): void
   (e: 'reconnect-vpn'): void
   (e: 'toggle-theme'): void
+  (e: 'logout'): void
 }>()
 </script>
 
@@ -72,12 +74,28 @@ const emit = defineEmits<{
         @click="emit('toggle-theme')"
         class="w-9 h-9 rounded-full border flex items-center justify-center transition"
         :class="theme === 'light' ? 'bg-white border-slate-300 text-slate-800' : 'bg-[#1e2025] border-zinc-800 text-zinc-200'"
+        title="Сменить тему"
       >
         <svg v-if="theme === 'dark'" class="w-4 h-4 text-amber-300" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
           <circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
         </svg>
         <svg v-else class="w-4 h-4 text-slate-800" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
           <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+        </svg>
+      </button>
+
+      <button
+        v-if="showLogout"
+        type="button"
+        @click="emit('logout')"
+        class="w-9 h-9 rounded-full border flex items-center justify-center transition"
+        :class="theme === 'light'
+          ? 'bg-white border-slate-300 text-slate-700 hover:border-red-400 hover:text-red-600'
+          : 'bg-[#1e2025] border-zinc-800 text-zinc-300 hover:border-red-500/50 hover:text-red-300'"
+        title="Выйти из аккаунта"
+      >
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v1" />
         </svg>
       </button>
     </div>

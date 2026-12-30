@@ -1,6 +1,9 @@
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
-import { Call } from '@wailsio/runtime'
+import { ref, computed, watch, onMounted } from 'vue'
+import { farmAdapter } from '../api/farmAdapter'
+import { apiRequest } from '../api/client'
+import SecuritySettings from './SecuritySettings.vue'
+import UsersAdmin from './UsersAdmin.vue'
 import type {
   MonitorThresholds,
   PushSettings,
@@ -11,6 +14,8 @@ import type {
 
 export type SettingsSection =
   | 'index'
+  | 'security'
+  | 'users'
   | 'monitoring'
   | 'credentials'
   | 'push'
@@ -39,6 +44,7 @@ const props = defineProps<{
   updateErrorMsg: string
   testPushMsg: string
   plugins?: PluginItem[]
+  userRole?: string
 }>()
 
 const emit = defineEmits<{
@@ -57,6 +63,25 @@ const emit = defineEmits<{
 // Навигация и поиск
 const activeSection = ref<SettingsSection>('index')
 const searchQuery = ref('')
+
+// Проверка роли для раздела «Пользователи и квоты» (только PWA + admin)
+const currentRole = ref<string>(props.userRole || '')
+const isAdmin = computed(() => currentRole.value === 'admin')
+
+watch(() => props.userRole, (val) => {
+  if (val) currentRole.value = val
+})
+
+onMounted(async () => {
+  if (farmAdapter.isPWA && !currentRole.value) {
+    try {
+      const me = await apiRequest<{ role?: string }>('/api/auth/me')
+      if (me?.role) currentRole.value = me.role
+    } catch {
+      // игнорируем, если не удалось получить роль
+    }
+  }
+})
 
 // Стек технологий проекта для раздела «О приложении»
 const techStack = [
@@ -142,7 +167,33 @@ const sections = computed(() => {
     ? `скан ${pollingForm.value.scan_interval_mins}м`
     : 'скан вручную'
 
-  return [
+  const list = [
+    ...(farmAdapter.isPWA
+      ? [
+          {
+            id: 'security' as SettingsSection,
+            title: 'Профиль и безопасность (2FA)',
+            subtitle: 'Пароль, TOTP и ключи WebAuthn / Passkeys',
+            keywords: 'профиль пароль 2fa totp webauthn passkey ключ безопасность аутентификатор yubikey faceid touchid сессии',
+            badge: 'Web',
+            badgeCls: 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30',
+            icon: 'shield'
+          }
+        ]
+      : []),
+    ...(farmAdapter.isPWA && isAdmin.value
+      ? [
+          {
+            id: 'users' as SettingsSection,
+            title: 'Пользователи и квоты',
+            subtitle: 'Создание аккаунтов, лимиты площадок/ASIC и срок доступа',
+            keywords: 'пользователи юзеры роли админ квота лимит срок доступ блокировка создание users rbac',
+            badge: 'Admin',
+            badgeCls: 'bg-sky-500/15 text-sky-500 border-sky-500/30',
+            icon: 'users'
+          }
+        ]
+      : []),
     {
       id: 'monitoring' as SettingsSection,
       title: 'Мониторинг и аварии',
@@ -204,6 +255,8 @@ const sections = computed(() => {
       icon: 'info'
     }
   ]
+
+  return list
 })
 
 const filteredSections = computed(() => {
@@ -283,7 +336,7 @@ const handleExportJSON = async () => {
   backupStatusMsg.value = ''
   confirmImport.value = false
   try {
-    const raw = await Call.ByName('asic-monitor/internal/service.FarmService.ExportConfigJSON') as string
+    const raw = await farmAdapter.exportConfig()
     backupJsonText.value = raw || ''
     backupOpen.value = true
 
@@ -371,7 +424,7 @@ const handleImportJSON = async () => {
   backupErrorMsg.value = ''
   backupStatusMsg.value = ''
   try {
-    await Call.ByName('asic-monitor/internal/service.FarmService.ImportConfigJSON', trimmed)
+    await farmAdapter.importConfig(trimmed)
     backupStatusMsg.value = 'Настройки успешно восстановлены из бэкапа'
     emit('config-imported')
   } catch (err: any) {
@@ -403,7 +456,7 @@ const handleImportJSON = async () => {
         <input
           v-model="searchQuery"
           type="text"
-          placeholder="Поиск по настройкам (пароль, пуш, скан, плагины...)"
+          placeholder="Поиск по настройкам (пароль, 2FA, пользователи, пуш, скан...)"
           class="w-full pl-10 pr-9 py-2.5 rounded-2xl border text-sm font-medium transition focus:outline-emerald-500"
           :class="theme === 'light'
             ? 'bg-white border-slate-200 text-slate-900 placeholder-slate-400'
@@ -449,7 +502,17 @@ const handleImportJSON = async () => {
                 : 'bg-[#121316] border-zinc-800 text-zinc-300'"
             >
               <!-- Иконки категорий -->
-              <svg v-if="item.icon === 'activity'" class="w-4 h-4 text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <svg v-if="item.icon === 'shield'" class="w-4 h-4 text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              <svg v-else-if="item.icon === 'users'" class="w-4 h-4 text-sky-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+                <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+              </svg>
+              <svg v-else-if="item.icon === 'activity'" class="w-4 h-4 text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
               </svg>
               <svg v-else-if="item.icon === 'key'" class="w-4 h-4 text-amber-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -528,8 +591,14 @@ const handleImportJSON = async () => {
         <h2 class="font-extrabold text-base truncate">{{ activeSectionMeta?.title }}</h2>
       </div>
 
+      <!-- РАЗДЕЛ: Профиль и безопасность (2FA) — только в Web/PWA -->
+      <SecuritySettings v-if="activeSection === 'security' && farmAdapter.isPWA" :theme="theme" />
+
+      <!-- РАЗДЕЛ: Пользователи и квоты — только в Web/PWA для admin -->
+      <UsersAdmin v-else-if="activeSection === 'users' && farmAdapter.isPWA && isAdmin" :theme="theme" />
+
       <!-- РАЗДЕЛ: Мониторинг и аварии (Уставки + Интервалы + Режим Дежурный) -->
-      <div v-if="activeSection === 'monitoring'" class="space-y-4">
+      <div v-else-if="activeSection === 'monitoring'" class="space-y-4">
         <section
           class="p-4 rounded-2xl border space-y-4"
           :class="theme === 'light' ? 'bg-white border-slate-200' : 'bg-[#1a1b1e] border-zinc-800'"

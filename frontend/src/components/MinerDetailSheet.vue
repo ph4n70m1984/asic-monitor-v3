@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { farmAdapter } from '../api/farmAdapter'
+import HistoryCharts, { type MetricKey } from './HistoryCharts.vue'
 import type { MinerView } from './SiteAccordion.vue'
 
 interface CommandStatusEvent {
@@ -30,6 +32,21 @@ const emit = defineEmits<{
 }>()
 
 const copiedField = ref<'ip' | 'mac' | 'pool' | null>(null)
+const historyMetric = ref<MetricKey | null>(null)
+
+const openHistory = (metric: MetricKey) => {
+  if (!farmAdapter.isPWA || !props.miner) return
+  historyMetric.value = metric
+}
+
+const closeHistory = () => {
+  historyMetric.value = null
+}
+
+// Закрываем график при смене майнера или закрытии шторки
+watch(() => props.miner?.ip, () => {
+  historyMetric.value = null
+})
 
 const copyText = async (text: string, field: 'ip' | 'mac' | 'pool') => {
   if (!text) return
@@ -50,7 +67,15 @@ const copyText = async (text: string, field: 'ip' | 'mac' | 'pool') => {
 
 const onKeyDown = (e: KeyboardEvent) => {
   if (!props.miner) return
-  if (e.key === 'Escape') emit('close')
+  if (e.key === 'Escape') {
+    if (historyMetric.value) {
+      closeHistory()
+      return
+    }
+    emit('close')
+    return
+  }
+  if (historyMetric.value) return
   if (e.key === 'ArrowUp' && props.canPrev !== false) {
     e.preventDefault()
     emit('nav', -1)
@@ -246,15 +271,45 @@ const statusMeta = computed(() => {
 
         <!-- Ключевые метрики -->
         <div class="grid grid-cols-2 gap-2.5">
-          <div class="p-3.5 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
-            <div class="text-[12px] font-bold opacity-60">Хешрейт</div>
+          <!-- Хешрейт (кликабельно в PWA) -->
+          <div
+            @click="openHistory('ph')"
+            class="p-3.5 rounded-2xl border transition"
+            :class="[
+              theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800',
+              farmAdapter.isPWA ? 'cursor-pointer hover:border-emerald-500/60 active:scale-[0.98]' : ''
+            ]"
+            :title="farmAdapter.isPWA ? 'Нажмите, чтобы открыть график хешрейта ASIC' : ''"
+          >
+            <div class="flex items-center justify-between gap-1">
+              <div class="text-[12px] font-bold opacity-60">Хешрейт</div>
+              <svg v-if="farmAdapter.isPWA" class="w-3.5 h-3.5 text-emerald-500 opacity-75" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 3v18h18" />
+                <path d="m19 9-5 5-4-4-3 3" />
+              </svg>
+            </div>
             <div class="text-[18px] font-mono font-extrabold mt-0.5 text-emerald-500">
               {{ miner.online ? `${miner.hashrate_th.toFixed(1)} TH/s` : '0.0 TH/s' }}
             </div>
           </div>
 
-          <div class="p-3.5 rounded-2xl border" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
-            <div class="text-[12px] font-bold opacity-60">Мощность</div>
+          <!-- Мощность (кликабельно в PWA) -->
+          <div
+            @click="openHistory('kw')"
+            class="p-3.5 rounded-2xl border transition"
+            :class="[
+              theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800',
+              farmAdapter.isPWA ? 'cursor-pointer hover:border-sky-500/60 active:scale-[0.98]' : ''
+            ]"
+            :title="farmAdapter.isPWA ? 'Нажмите, чтобы открыть график мощности ASIC' : ''"
+          >
+            <div class="flex items-center justify-between gap-1">
+              <div class="text-[12px] font-bold opacity-60">Мощность</div>
+              <svg v-if="farmAdapter.isPWA" class="w-3.5 h-3.5 text-sky-500 opacity-75" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 3v18h18" />
+                <path d="m19 9-5 5-4-4-3 3" />
+              </svg>
+            </div>
             <div class="text-[18px] font-mono font-extrabold mt-0.5">
               {{ miner.online && miner.power_w > 0 ? `${Math.round(miner.power_w)} Вт` : '—' }}
             </div>
@@ -273,8 +328,19 @@ const statusMeta = computed(() => {
 
         <!-- Температура чипов и статус хешборд -->
         <div class="p-3.5 rounded-2xl border space-y-3" :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'">
-          <div class="flex items-center justify-between">
-            <span class="text-[13px] font-extrabold">Температура чипов</span>
+          <div
+            @click="openHistory('temp')"
+            class="flex items-center justify-between -m-1.5 p-1.5 rounded-xl transition"
+            :class="farmAdapter.isPWA ? 'cursor-pointer hover:bg-amber-500/10' : ''"
+            :title="farmAdapter.isPWA ? 'Нажмите, чтобы открыть график температуры ASIC' : ''"
+          >
+            <span class="text-[13px] font-extrabold inline-flex items-center gap-1.5">
+              <span>Температура чипов</span>
+              <svg v-if="farmAdapter.isPWA" class="w-3.5 h-3.5 text-amber-500 opacity-75" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 3v18h18" />
+                <path d="m19 9-5 5-4-4-3 3" />
+              </svg>
+            </span>
             <span
               class="text-[13px] font-mono font-extrabold"
               :class="miner.max_chip_temp >= (hotTemp || 60) ? 'text-amber-500' : 'text-sky-500'"
@@ -306,13 +372,27 @@ const statusMeta = computed(() => {
           </div>
         </div>
 
-        <!-- Вентиляторы -->
+        <!-- Вентиляторы (кликабельно в PWA) -->
         <div
           v-if="miner.fan_rpms && miner.fan_rpms.length > 0"
-          class="p-3.5 rounded-2xl border space-y-2"
-          :class="theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800'"
+          @click="openHistory('fan')"
+          class="p-3.5 rounded-2xl border space-y-2 transition"
+          :class="[
+            theme === 'light' ? 'bg-slate-50 border-slate-200' : 'bg-[#121316] border-zinc-800',
+            farmAdapter.isPWA ? 'cursor-pointer hover:border-purple-500/60 active:scale-[0.99]' : ''
+          ]"
+          :title="farmAdapter.isPWA ? 'Нажмите, чтобы открыть график оборотов вентиляторов ASIC' : ''"
         >
-          <div class="text-[13px] font-extrabold">Вентиляторы ({{ miner.fan_rpms.length }})</div>
+          <div class="flex items-center justify-between gap-2">
+            <div class="text-[13px] font-extrabold inline-flex items-center gap-1.5">
+              <span>Вентиляторы ({{ miner.fan_rpms.length }})</span>
+              <svg v-if="farmAdapter.isPWA" class="w-3.5 h-3.5 text-purple-500 opacity-75" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 3v18h18" />
+                <path d="m19 9-5 5-4-4-3 3" />
+              </svg>
+            </div>
+            <span v-if="farmAdapter.isPWA" class="text-[11px] opacity-50">график</span>
+          </div>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div
               v-for="(rpm, idx) in miner.fan_rpms"
@@ -437,6 +517,35 @@ const statusMeta = computed(() => {
           </button>
         </div>
       </aside>
+    </div>
+
+    <!-- Модалка с графиком (только PWA) -->
+    <div
+      v-if="miner && historyMetric && farmAdapter.isPWA"
+      class="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-xs"
+      @click.self="closeHistory"
+    >
+      <div class="w-full max-w-3xl space-y-2">
+        <div class="flex items-center justify-between px-1 text-white">
+          <div class="text-sm font-extrabold">
+            {{ miner.worker }} ({{ miner.ip }}) — история ASIC
+          </div>
+          <button
+            type="button"
+            @click="closeHistory"
+            class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-sm font-bold transition"
+            title="Закрыть (Esc)"
+          >
+            ✕
+          </button>
+        </div>
+        <HistoryCharts
+          :theme="theme"
+          :site-id="miner.site_id"
+          :ip="miner.ip"
+          :initial-metric="historyMetric"
+        />
+      </div>
     </div>
   </Teleport>
 </template>

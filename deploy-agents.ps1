@@ -16,14 +16,14 @@ if (-not (Test-Path $LocalBin)) {
 }
 
 $hosts = @(
-    @{ IP="10.10.0.27"; Tag="R_120"; Key="supersecret120"; Cidr="192.168.120.0/24"; Name="roma_120"; Wl="1" }
-    @{ IP="10.10.0.22"; Tag="R_122"; Key="supersecret122"; Cidr="192.168.122.0/24"; Name="roma_122"; Wl="1" }
-    @{ IP="10.10.0.28"; Tag="R_123"; Key="supersecret123"; Cidr="192.168.123.0/24"; Name="roma_123"; Wl="1" }
-    @{ IP="10.10.0.23"; Tag="R_124"; Key="supersecret124"; Cidr="192.168.124.0/24"; Name="roma_124"; Wl="1" }
-    @{ IP="10.10.0.30"; Tag="R_125"; Key="supersecret125"; Cidr="192.168.125.0/24"; Name="roma_125"; Wl="1" }
-    @{ IP="10.10.0.25"; Tag="R_126"; Key="supersecret126"; Cidr="192.168.126.0/24"; Name="roma_126"; Wl="1" }
-    @{ IP="10.10.0.24"; Tag="R_127"; Key="supersecret127"; Cidr="192.168.2.0/24";   Name="roma_127"; Wl="1" }
-    @{ IP="10.10.0.26"; Tag="R_128"; Key="supersecret128"; Cidr="192.168.2.0/24";   Name="roma_128"; Wl="1" }
+    @{ IP="10.10.0.7";  Tag="A_237"; Key="supersecret237";              Cidr="192.168.237.0/24"; Name="site_237"; Wl="0" }
+    @{ IP="10.10.0.38"; Tag="S_230"; Key="supersecret230";              Cidr="192.168.230.0/24"; Name="site_230"; Wl="0" }
+    @{ IP="10.10.0.8";  Tag="A_240"; Key="rel_a240_9f4c8a2e71b6d305"; Cidr="192.168.240.0/24"; Name="site_240"; Wl="0" }
+    @{ IP="10.10.0.10"; Tag="A_239"; Key="rel_a239_4d8b17e63a9c52f0"; Cidr="192.168.239.0/24"; Name="site_239"; Wl="0" }
+    @{ IP="10.10.0.9";  Tag="A_241"; Key="rel_a241_c72e50a98b1463d2"; Cidr="192.168.241.0/24"; Name="site_241"; Wl="0" }
+    @{ IP="10.10.0.13"; Tag="A_234"; Key="rel_a234_6e1b94d27c853a0f"; Cidr="192.168.234.0/24"; Name="site_234"; Wl="0" }
+    @{ IP="10.10.0.11"; Tag="A_235"; Key="rel_a235_2f9c63e81a475b0d"; Cidr="192.168.235.0/24"; Name="site_235"; Wl="0" }
+    @{ IP="10.10.0.12"; Tag="A_244"; Key="rel_a244_5b7d28a46f193c8e"; Cidr="192.168.244.0/24"; Name="site_244"; Wl="0" }
 )
 
 foreach ($h in $hosts) {

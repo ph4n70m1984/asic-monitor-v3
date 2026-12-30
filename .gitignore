@@ -36,3 +36,4 @@ Thumbs.db
 *.log
 *.tmp
 deploy-agents.bat
+deploy-web.ps1

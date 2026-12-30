@@ -1,0 +1,202 @@
+@import "tailwindcss";
+
+@layer base {
+  html,
+  body,
+  #app {
+    height: 100%;
+    margin: 0;
+    background-color: #09090b; /* zinc-950 */
+    color: #f4f4f5; /* zinc-100 */
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #27272a transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #27272a; /* zinc-800 */
+    border-radius: 9999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: #3f3f46; /* zinc-700 */
+  }
+}
+
+/* =========================================================================
+   Светлая тема (html.light)
+   ========================================================================= */
+
+html.light {
+  color-scheme: light;
+}
+
+html.light,
+html.light body,
+html.light #app {
+  background-color: #f4f4f5; /* zinc-100 */
+  color: #18181b; /* zinc-900 */
+}
+
+html.light * {
+  scrollbar-color: #d4d4d8 transparent;
+}
+
+html.light *::-webkit-scrollbar-thumb {
+  background-color: #d4d4d8; /* zinc-300 */
+}
+
+html.light *::-webkit-scrollbar-thumb:hover {
+  background-color: #a1a1aa; /* zinc-400 */
+}
+
+/* Фоны */
+html.light .bg-zinc-950,
+html.light .bg-zinc-950\/95 {
+  background-color: #f4f4f5 !important; /* zinc-100 */
+}
+
+html.light .bg-zinc-900,
+html.light .bg-zinc-900\/90,
+html.light .bg-zinc-900\/60,
+html.light .bg-zinc-900\/50 {
+  background-color: #ffffff !important;
+}
+
+html.light .bg-zinc-800,
+html.light .bg-zinc-800\/80,
+html.light .bg-zinc-800\/60,
+html.light .bg-zinc-800\/50,
+html.light .bg-zinc-800\/40 {
+  background-color: #e4e4e7 !important; /* zinc-200 */
+}
+
+/* Границы */
+html.light .border-zinc-800,
+html.light .border-zinc-800\/90,
+html.light .border-zinc-800\/80,
+html.light .border-zinc-800\/70 {
+  border-color: #e4e4e7 !important; /* zinc-200 */
+}
+
+html.light .border-zinc-700,
+html.light .border-zinc-600 {
+  border-color: #d4d4d8 !important; /* zinc-300 */
+}
+
+html.light .divide-zinc-800\/70 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e4e4e7 !important;
+}
+
+/* Текст */
+html.light .text-zinc-100,
+html.light .text-zinc-200 {
+  color: #18181b !important; /* zinc-900 */
+}
+
+html.light .text-zinc-300 {
+  color: #3f3f46 !important; /* zinc-700 */
+}
+
+html.light .text-zinc-400 {
+  color: #52525b !important; /* zinc-600 */
+}
+
+html.light .text-zinc-500 {
+  color: #71717a !important; /* zinc-500 */
+}
+
+html.light .text-zinc-600 {
+  color: #a1a1aa !important; /* zinc-400 */
+}
+
+/* Hover-состояния */
+html.light .hover\:bg-zinc-900\/90:hover,
+html.light .hover\:bg-zinc-900\/80:hover,
+html.light .hover\:bg-zinc-800:hover,
+html.light .hover\:bg-zinc-800\/60:hover,
+html.light .hover\:bg-zinc-800\/50:hover,
+html.light .hover\:bg-zinc-800\/40:hover {
+  background-color: #e4e4e7 !important;
+}
+
+html.light .hover\:text-zinc-100:hover,
+html.light .hover\:text-zinc-200:hover,
+html.light .hover\:text-zinc-300:hover {
+  color: #09090b !important;
+}
+
+/* Затемнение под модалками */
+html.light .bg-black\/75,
+html.light .bg-black\/70 {
+  background-color: rgba(24, 24, 27, 0.35) !important;
+}
+
+/* Контрастные бейджи в светлой теме (Relay / LAN / Hydro / Алармы / Нагрев / БС) */
+html.light .text-sky-300 {
+  color: #0369a1 !important; /* sky-700 */
+}
+html.light .bg-sky-500\/10 {
+  background-color: #e0f2fe !important; /* sky-100 */
+}
+html.light .border-sky-500\/30 {
+  border-color: #7dd3fc !important; /* sky-300 */
+}
+
+html.light .text-emerald-300 {
+  color: #047857 !important; /* emerald-700 */
+}
+html.light .bg-emerald-500\/10 {
+  background-color: #d1fae5 !important; /* emerald-100 */
+}
+html.light .border-emerald-500\/30 {
+  border-color: #6ee7b7 !important; /* emerald-300 */
+}
+
+html.light .text-cyan-300 {
+  color: #0e7490 !important; /* cyan-700 */
+}
+html.light .bg-cyan-500\/10 {
+  background-color: #cffafe !important; /* cyan-100 */
+}
+html.light .border-cyan-500\/30 {
+  border-color: #67e8f9 !important; /* cyan-300 */
+}
+
+html.light .text-red-300,
+html.light .text-red-400 {
+  color: #b91c1c !important; /* red-700 */
+}
+html.light .bg-red-500\/15 {
+  background-color: #fee2e2 !important; /* red-100 */
+}
+html.light .border-red-500\/30 {
+  border-color: #fca5a5 !important; /* red-300 */
+}
+
+html.light .text-amber-300,
+html.light .text-amber-400 {
+  color: #b45309 !important; /* amber-700 */
+}
+html.light .bg-amber-500\/15 {
+  background-color: #fef3c7 !important; /* amber-100 */
+}
+
+html.light .text-purple-300 {
+  color: #7e22ce !important; /* purple-700 */
+}
+html.light .bg-purple-500\/15 {
+  background-color: #f3e8ff !important; /* purple-100 */
+}

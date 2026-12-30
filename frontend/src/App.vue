@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from 'vue'
-import { Events, Call } from '@wailsio/runtime'
-import { FarmService } from '../bindings/asic-monitor/internal/service'
+import { Call, Events } from '@wailsio/runtime'
+import { farmAdapter, type RealtimeHandle } from './api/farmAdapter'
 import { formatLocalTime } from './utils/time'
 import { isSiteStale } from './composables/useSiteHelpers'
 import AppHeader from './components/AppHeader.vue'
@@ -25,6 +25,14 @@ import type {
   MonitorThresholds, PushSettings, PollingSettings,
   VendorCredentials, DashboardState, UpdateCheckResult
 } from './types/farm'
+
+defineProps<{
+  showLogout?: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'logout'): void
+}>()
 
 const WL_NOTIFY_STORAGE_KEY = 'asic_notify_wl'
 const loadNotifyWhitelistPref = (): boolean => {
@@ -89,12 +97,8 @@ const editingVPN = ref<VPNProfileConfig | null>(null)
 const batchProgress = ref<{ action: string; current: number; total: number; worker: string } | null>(null)
 const scanProgress = ref<ScanProgress | null>(null)
 
-let unsubState: (() => void) | null = null
-let unsubBatch: (() => void) | null = null
-let unsubScan: (() => void) | null = null
+let realtimeHandle: RealtimeHandle | null = null
 let unsubUpdate: (() => void) | null = null
-let unsubPush: (() => void) | null = null
-let unsubCmdStatus: (() => void) | null = null
 let startupUpdateTimer: ReturnType<typeof setTimeout> | null = null
 let periodicUpdateTimer: ReturnType<typeof setInterval> | null = null
 let lastDutySummary = ''
@@ -145,9 +149,7 @@ const refreshPowerRelayAvailability = async (siteId: string) => {
     return
   }
   try {
-    hasPowerRelay.value = Boolean(
-      await Call.ByName('asic-monitor/internal/service.FarmService.HasSitePowerRelay', siteId)
-    )
+    hasPowerRelay.value = await farmAdapter.hasSitePowerRelay(siteId)
   } catch {
     hasPowerRelay.value = false
   }
@@ -165,7 +167,7 @@ const handleSitePowerRelay = async (siteId: string, siteName: string, action: 'o
 
   relayBusy.value = true
   try {
-    await Call.ByName('asic-monitor/internal/service.FarmService.ControlSitePowerRelay', siteId, action)
+    await farmAdapter.controlSitePowerRelay(siteId, action)
   } catch (err: any) {
     alert(err?.message || String(err))
   } finally {
@@ -175,14 +177,16 @@ const handleSitePowerRelay = async (siteId: string, siteName: string, action: 'o
 
 const handleCommandStatus = (raw: any) => {
   const ev = (Array.isArray(raw) ? raw[0] : raw) as CommandStatusEvent | undefined
-  if (!ev?.ip || !ev?.status) return
-  commandStatuses.value = { ...commandStatuses.value, [ev.ip]: ev }
+  if (!ev?.status) return
+  if (ev.ip) {
+    commandStatuses.value = { ...commandStatuses.value, [ev.ip]: ev }
+  }
   cmdToast.value = ev
   if (cmdToastTimer) clearTimeout(cmdToastTimer)
   if (ev.status === 'ok' || ev.status === 'error') {
     cmdToastTimer = setTimeout(() => {
       if (cmdToast.value?.command_id === ev.command_id) cmdToast.value = null
-      if (commandStatuses.value[ev.ip]?.command_id === ev.command_id) {
+      if (ev.ip && commandStatuses.value[ev.ip]?.command_id === ev.command_id) {
         const next = { ...commandStatuses.value }
         delete next[ev.ip]
         commandStatuses.value = next
@@ -192,6 +196,7 @@ const handleCommandStatus = (raw: any) => {
 }
 
 const syncAndroidDutyService = (enabled: boolean) => {
+  if (farmAdapter.isPWA) return
   const wb = (window as any).wails
   if (!wb) return
   if (!enabled) {
@@ -221,14 +226,14 @@ const syncStateOnResume = async () => {
   lastResumeSyncAt = now
 
   try {
-    const fresh = await FarmService.GetDashboardState()
+    const fresh = await farmAdapter.getDashboardState()
     applyState(fresh)
 
     const nowSec = Math.floor(now / 1000)
     const sites = state.value.sites || []
     const needsPoll = sites.some(s => isSiteStale(s) || !s.updated_unix || (nowSec - s.updated_unix) > 60)
     if (needsPoll) {
-      await Call.ByName('asic-monitor/internal/service.FarmService.TriggerPollNow')
+      await farmAdapter.triggerPollNow()
     }
   } catch (err) {
     console.warn('resume sync error:', err)
@@ -239,7 +244,10 @@ const sendNativePush = (payload: any) => {
   const data = Array.isArray(payload) ? payload[0] : payload
   if (!data) return
   const jsonStr = typeof data === 'string' ? data : JSON.stringify(data)
-  if ((window as any).wails?.postNotification) { (window as any).wails.postNotification(jsonStr); return }
+  if (!farmAdapter.isPWA && (window as any).wails?.postNotification) {
+    (window as any).wails.postNotification(jsonStr)
+    return
+  }
   if (typeof Notification !== 'undefined') {
     const parsed = typeof data === 'string' ? (() => { try { return JSON.parse(data) } catch { return {} } })() : data
     if (Notification.permission === 'granted') new Notification(parsed.title || 'ASIC Monitor', { body: parsed.body || '' })
@@ -250,6 +258,7 @@ const sendNativePush = (payload: any) => {
 }
 
 const checkUpdates = async (silent = true) => {
+  if (farmAdapter.isPWA) return
   if (checkingUpdate.value || installingUpdate.value) return
   checkingUpdate.value = true
   if (!silent) { updateErrorMsg.value = ''; updateStatusMsg.value = '' }
@@ -266,7 +275,7 @@ const checkUpdates = async (silent = true) => {
 }
 
 const installUpdateNow = async () => {
-  if (installingUpdate.value) return
+  if (farmAdapter.isPWA || installingUpdate.value) return
   installingUpdate.value = true; updateErrorMsg.value = ''; updateStatusMsg.value = 'Скачивание обновления...'
   try {
     updateStatusMsg.value = (await Call.ByName('asic-monitor/internal/service.FarmService.DownloadAndInstallUpdate') as string) || 'Запуск установки...'
@@ -279,54 +288,68 @@ const handleTestPush = async () => {
   try {
     sendNativePush({ title: '🔴 ПРОБЛЕМА: TEST-ASIC.01 (Тест)', body: 'ОФФЛАЙН (нет связи с 192.168.1.254) • IP: 192.168.1.254', color: '#DC2626' })
     setTimeout(() => sendNativePush({ title: '🟢 ВОССТАНОВЛЕН: TEST-ASIC.01 (Тест)', body: 'В сети • 110 TH/s • 54.5°C • IP: 192.168.1.254', color: '#16A34A' }), 3000)
-    testPushMsg.value = (await Call.ByName('asic-monitor/internal/service.FarmService.TestPushNotifications') as string) || 'Тест отправлен'
+    if (!farmAdapter.isPWA) {
+      testPushMsg.value = (await Call.ByName('asic-monitor/internal/service.FarmService.TestPushNotifications') as string) || 'Тест отправлен'
+    } else {
+      testPushMsg.value = 'Локальный тест отправлен'
+    }
     setTimeout(() => (testPushMsg.value = ''), 5000)
   } catch (err: any) { testPushMsg.value = err?.message || String(err) }
 }
 
 const loadPlugins = async () => {
   try {
-    const res = await FarmService.ListPlugins()
-    plugins.value = Array.isArray(res) ? (res as unknown as PluginManifest[]) : []
+    const res = await farmAdapter.listPlugins()
+    plugins.value = Array.isArray(res) ? res : []
   } catch (err) { console.error('loadPlugins error:', err) }
 }
 const handleTogglePlugin = async (id: string, enabled: boolean) => {
-  try { await FarmService.SetPluginEnabled(id, enabled); await loadPlugins(); await refreshPowerRelayAvailability(selectedSiteId.value) }
-  catch (err) { console.error('SetPluginEnabled error:', err) }
+  try {
+    await farmAdapter.setPluginEnabled(id, enabled)
+    await loadPlugins()
+    await refreshPowerRelayAvailability(selectedSiteId.value)
+  } catch (err) { console.error('SetPluginEnabled error:', err) }
 }
 const handleConfigurePlugin = (id: string) => { editingPlugin.value = plugins.value.find(p => p.id === id) || null }
 const handleSavePluginConfig = async (id: string, cfg: Record<string, any>) => {
-  try { await FarmService.SavePluginConfig(id, cfg); await loadPlugins(); await refreshPowerRelayAvailability(selectedSiteId.value) }
-  catch (err) { console.error('SavePluginConfig error:', err) }
+  try {
+    await farmAdapter.savePluginConfig(id, cfg)
+    await loadPlugins()
+    await refreshPowerRelayAvailability(selectedSiteId.value)
+  } catch (err) { console.error('SavePluginConfig error:', err) }
 }
 
 watch(activeTab, (tab) => { if (tab === 'settings') loadPlugins() })
 
 const loadInitial = async () => {
   try {
-    const initial = await FarmService.GetDashboardState()
+    const initial = await farmAdapter.getDashboardState()
     applyState(initial)
     if (initial?.thresholds) thresholdsForm.value = { ...initial.thresholds }
     try {
-      const ps = await Call.ByName('asic-monitor/internal/service.FarmService.GetPushSettings') as PushSettings
+      const ps = await farmAdapter.getPushSettings()
       if (ps) pushForm.value = { enabled: ps.enabled ?? true, offlineDelayMins: ps.offlineDelayMins ?? 5, cooldownMins: ps.cooldownMins || 15, notifyWhitelist: loadNotifyWhitelistPref() }
     } catch {}
     try {
-      const pollCfg = await Call.ByName('asic-monitor/internal/service.FarmService.GetPollingSettings') as PollingSettings
+      const pollCfg = await farmAdapter.getPollingSettings()
       if (pollCfg) { pollingForm.value = { poll_interval_sec: pollCfg.poll_interval_sec || 30, scan_interval_mins: pollCfg.scan_interval_mins ?? 5, duty_mode: Boolean(pollCfg.duty_mode) }; syncAndroidDutyService(pollingForm.value.duty_mode) }
     } catch {}
     try {
-      const vc = await Call.ByName('asic-monitor/internal/service.FarmService.GetVendorCredentials') as VendorCredentials
+      const vc = await farmAdapter.getVendorCredentials()
       if (vc) vendorCredsForm.value = {
         bitmain: { user: vc.bitmain?.user ?? 'root', pass: vc.bitmain?.pass ?? 'root' },
         whatsminer: { user: vc.whatsminer?.user ?? 'super', pass: vc.whatsminer?.pass ?? 'super' },
         vnish: { user: vc.vnish?.user ?? 'admin', pass: vc.vnish?.pass ?? 'admin' }
       }
     } catch {}
-    const sites = await FarmService.GetSites()
-    siteConfigs.value = Array.isArray(sites) ? (sites as any) : []
-    const vpns = await FarmService.GetVPNProfiles()
-    vpnProfiles.value = Array.isArray(vpns) ? vpns : []
+    try {
+      const sites = await farmAdapter.getSites()
+      siteConfigs.value = Array.isArray(sites) ? sites : []
+    } catch {}
+    try {
+      const vpns = await farmAdapter.getVPNProfiles()
+      vpnProfiles.value = Array.isArray(vpns) ? vpns : []
+    } catch {}
     await loadPlugins()
     await refreshPowerRelayAvailability(selectedSiteId.value)
   } catch (err) { console.error('Ошибка загрузки:', err) }
@@ -334,24 +357,29 @@ const loadInitial = async () => {
 
 onMounted(async () => {
   await loadInitial()
-  unsubState = Events.On('farm:state', (ev: any) => applyState(ev?.data !== undefined ? ev.data : ev))
-  unsubBatch = Events.On('farm:batch_progress', (ev: any) => { const p = ev?.data !== undefined ? ev.data : ev; if (p) batchProgress.value = p.current >= p.total ? null : p })
-  unsubScan = Events.On('farm:scan_progress', (ev: any) => { const sp = ev?.data !== undefined ? ev.data : ev; if (sp) scanProgress.value = sp.active ? sp : null })
-  unsubUpdate = Events.On('app:update_progress', (ev: any) => {
-    const up = ev?.data !== undefined ? ev.data : ev; if (!up) return
-    if (up.status === 'downloading') updateStatusMsg.value = `Скачивание v${up.version}...`
-    else if (up.status === 'installing') { updateStatusMsg.value = `Установка v${up.version}...`; if (up.path && (window as any).wails?.installApk) (window as any).wails.installApk(up.path) }
+
+  realtimeHandle = farmAdapter.subscribe({
+    onState: (data) => applyState(data),
+    onCommandStatus: (ev) => handleCommandStatus(ev),
+    onBatchProgress: (p) => { if (p) batchProgress.value = p.current >= p.total ? null : p },
+    onScanProgress: (sp) => { if (sp) scanProgress.value = sp.active ? sp : null },
+    onPush: (payload) => sendNativePush(payload),
   })
-  unsubPush = Events.On('app:push_notification', (ev: any) => sendNativePush(ev?.data !== undefined ? ev.data : ev))
-  unsubCmdStatus = Events.On('farm:command_status', (ev: any) => handleCommandStatus(ev?.data !== undefined ? ev.data : ev))
+
+  if (!farmAdapter.isPWA) {
+    unsubUpdate = Events.On('app:update_progress', (ev: any) => {
+      const up = ev?.data !== undefined ? ev.data : ev; if (!up) return
+      if (up.status === 'downloading') updateStatusMsg.value = `Скачивание v${up.version}...`
+      else if (up.status === 'installing') { updateStatusMsg.value = `Установка v${up.version}...`; if (up.path && (window as any).wails?.installApk) (window as any).wails.installApk(up.path) }
+    })
+    startupUpdateTimer = setTimeout(() => checkUpdates(true), 3000)
+    periodicUpdateTimer = setInterval(() => checkUpdates(true), 6 * 60 * 60 * 1000)
+  }
 
   document.addEventListener('visibilitychange', syncStateOnResume)
   window.addEventListener('focus', syncStateOnResume)
   window.addEventListener('pageshow', syncStateOnResume)
   window.addEventListener('online', syncStateOnResume)
-
-  startupUpdateTimer = setTimeout(() => checkUpdates(true), 3000)
-  periodicUpdateTimer = setInterval(() => checkUpdates(true), 6 * 60 * 60 * 1000)
 })
 
 onUnmounted(() => {
@@ -362,15 +390,20 @@ onUnmounted(() => {
   window.removeEventListener('focus', syncStateOnResume)
   window.removeEventListener('pageshow', syncStateOnResume)
   window.removeEventListener('online', syncStateOnResume)
-  unsubState?.(); unsubBatch?.(); unsubScan?.(); unsubUpdate?.(); unsubPush?.(); unsubCmdStatus?.()
+  realtimeHandle?.disconnect()
+  unsubUpdate?.()
 })
 
 const handleRefreshAll = async () => {
   if (refreshingAll.value) return
   refreshingAll.value = true
   try {
-    for (const s of state.value.sites || []) await FarmService.RescanSite(s.id)
-    applyState(await FarmService.GetDashboardState())
+    if (farmAdapter.isPWA) {
+      await farmAdapter.triggerPollNow()
+    } else {
+      for (const s of state.value.sites || []) await farmAdapter.rescanSite(s.id)
+    }
+    applyState(await farmAdapter.getDashboardState())
   } catch (err) { console.error(err) } finally { setTimeout(() => { refreshingAll.value = false }, 800) }
 }
 const openMinerDetail = (m: MinerView, siteName?: string) => { inspectedMinerIP.value = m.ip; inspectedMinerSite.value = siteName || '' }
@@ -383,13 +416,13 @@ const handleNavMiner = (delta: -1 | 1) => {
   inspectedMinerSite.value = (state.value.sites || []).find(s => s.id === next.site_id)?.name || ''
 }
 const handleReconnectVPN = async () => {
-  if (reconnectingVPN.value) return
+  if (farmAdapter.isPWA || reconnectingVPN.value) return
   reconnectingVPN.value = true
   try { await Call.ByName('asic-monitor/internal/service.FarmService.ReconnectVPN') } finally { setTimeout(() => { reconnectingVPN.value = false }, 1200) }
 }
 const handleRemoveWorker = async (siteId: string, worker: string) => {
   if (!confirm(`Удалить оффлайн-воркер «${worker}» из реестра мониторинга?`)) return
-  await Call.ByName('asic-monitor/internal/service.FarmService.RemoveWorker', siteId, worker)
+  await farmAdapter.removeWorker(siteId, worker)
 }
 const toggleSelectIP = (ip: string) => {
   const idx = selectedIPs.value.indexOf(ip)
@@ -404,75 +437,83 @@ const runSelectedBatch = async (action: 'resume' | 'pause' | 'restart') => {
   const labels = { resume: 'Запустить', pause: 'Остановить', restart: 'Перезагрузить' }
   if (!confirm(`${labels[action]} выбранные устройства (${selectedIPs.value.length} шт.)?`)) return
   const ips = [...selectedIPs.value]; selectedIPs.value = []
-  await FarmService.BatchActionByIPs(ips, action, 2)
+  await farmAdapter.batchActionByIPs(ips, action, 2)
 }
 const handleApplyBatchPools = async (payload: BatchPoolPayload) => {
   poolModalOpen.value = false; selectedIPs.value = []
-  try { await Call.ByName('asic-monitor/internal/service.FarmService.BatchUpdatePools', payload); applyState(await FarmService.GetDashboardState()) }
-  catch (err) { console.error(err) }
+  try {
+    await farmAdapter.batchUpdatePools(payload)
+    applyState(await farmAdapter.getDashboardState())
+  } catch (err) { console.error(err) }
 }
 const handleToggleMiner = async (m: MinerView) => {
   if (!confirm(`${m.is_mining ? 'Остановить майнинг' : 'Запустить'} ${m.worker} (${m.ip})?`)) return
-  await FarmService.ControlMiner(m.ip, m.is_mining ? 'pause' : 'resume')
+  await farmAdapter.controlMiner(m.site_id, m.ip, m.is_mining ? 'pause' : 'resume')
 }
 const handleRestartMiner = async (m: MinerView) => {
   if (!confirm(`Перезагрузить майнер ${m.worker} (${m.ip})?`)) return
-  await FarmService.ControlMiner(m.ip, 'restart')
+  await farmAdapter.controlMiner(m.site_id, m.ip, 'restart')
 }
 const handleRescanSite = async (siteId: string) => {
   if (refreshingSiteId.value === siteId) return
   refreshingSiteId.value = siteId
-  try { await FarmService.RescanSite(siteId); applyState(await FarmService.GetDashboardState()) }
-  finally { setTimeout(() => { if (refreshingSiteId.value === siteId) refreshingSiteId.value = null }, 800) }
+  try {
+    await farmAdapter.rescanSite(siteId)
+    applyState(await farmAdapter.getDashboardState())
+  } finally {
+    setTimeout(() => { if (refreshingSiteId.value === siteId) refreshingSiteId.value = null }, 800)
+  }
 }
 const handleSiteBatchAction = async (siteId: string, siteName: string, action: 'resume' | 'pause') => {
   if (!confirm(`${action === 'resume' ? 'Запустить' : 'Остановить'} все устройства на площадке «${siteName}»?`)) return
-  await FarmService.SmoothBatchAction(siteId, action, 3)
+  const site = (state.value.sites || []).find(s => s.id === siteId)
+  const ips = (site?.miners || []).filter(m => m.online).map(m => m.ip)
+  if (ips.length > 0) await farmAdapter.batchActionByIPs(ips, action, 3)
 }
-const saveThresholds = async (val: MonitorThresholds) => { thresholdsForm.value = { ...val }; await FarmService.SaveThresholds(val) }
+const saveThresholds = async (val: MonitorThresholds) => { thresholdsForm.value = { ...val }; await farmAdapter.saveThresholds(val) }
 const saveVendorCredentials = async (val: VendorCredentials) => {
   vendorCredsForm.value = JSON.parse(JSON.stringify(val))
-  await Call.ByName('asic-monitor/internal/service.FarmService.SaveVendorCredentials', val)
+  await farmAdapter.saveVendorCredentials(val)
 }
 const savePollingSettings = async (val: PollingSettings) => {
   pollingForm.value = { ...val }
-  await Call.ByName('asic-monitor/internal/service.FarmService.SavePollingSettings', val)
+  await farmAdapter.savePollingSettings(val)
   lastDutySummary = ''; syncAndroidDutyService(val.duty_mode)
 }
 const savePushSettings = async (val: PushSettings) => {
   const notifyWL = val.notifyWhitelist ?? true
   localStorage.setItem(WL_NOTIFY_STORAGE_KEY, String(notifyWL))
   pushForm.value = { enabled: val.enabled, offlineDelayMins: val.offlineDelayMins, cooldownMins: val.cooldownMins, notifyWhitelist: notifyWL }
-  await Call.ByName('asic-monitor/internal/service.FarmService.SavePushSettings', { enabled: val.enabled, offlineDelayMins: val.offlineDelayMins, cooldownMins: val.cooldownMins })
+  await farmAdapter.savePushSettings({ enabled: val.enabled, offlineDelayMins: val.offlineDelayMins, cooldownMins: val.cooldownMins })
 }
 const openAddVPN = () => { editingVPN.value = null; vpnModalOpen.value = true }
 const openEditVPN = (vp: VPNProfileConfig) => { editingVPN.value = vp; vpnModalOpen.value = true }
 const handleSaveVPN = async (saved: VPNProfileConfig) => {
   const list = [...vpnProfiles.value], idx = list.findIndex(v => v.id === saved.id)
   if (idx !== -1) list[idx] = saved; else list.push(saved)
-  await FarmService.SaveVPNProfiles(list); vpnProfiles.value = list; vpnModalOpen.value = false
-  applyState(await FarmService.GetDashboardState())
+  await farmAdapter.saveVPNProfiles(list); vpnProfiles.value = list; vpnModalOpen.value = false
+  applyState(await farmAdapter.getDashboardState())
 }
 const deleteVPN = async (id: string) => {
   if (!confirm('Удалить этот VPN-туннель?')) return
   const list = vpnProfiles.value.filter(v => v.id !== id)
-  await FarmService.SaveVPNProfiles(list); vpnProfiles.value = list
-  applyState(await FarmService.GetDashboardState())
+  await farmAdapter.saveVPNProfiles(list); vpnProfiles.value = list
+  applyState(await farmAdapter.getDashboardState())
 }
 const openAddSite = () => { editingSite.value = null; siteModalOpen.value = true }
 const openEditSite = (sc: SiteConfig) => { editingSite.value = sc; siteModalOpen.value = true }
 const handleSaveSite = async (saved: SiteConfig) => {
   const list = [...siteConfigs.value], idx = list.findIndex(s => s.id === saved.id)
   if (idx !== -1) list[idx] = saved; else list.push(saved)
-  await FarmService.SaveSites(list as any); siteConfigs.value = list; siteModalOpen.value = false
-  applyState(await FarmService.GetDashboardState())
+  await farmAdapter.saveSites(list); siteConfigs.value = list; siteModalOpen.value = false
+  applyState(await farmAdapter.getDashboardState())
 }
 const deleteSite = async (id: string) => {
   if (!confirm('Удалить площадку из мониторинга?')) return
   const list = siteConfigs.value.filter(s => s.id !== id)
-  await FarmService.SaveSites(list as any); siteConfigs.value = list
+  await farmAdapter.saveSites(list); siteConfigs.value = list
   if (selectedSiteId.value === id) selectedSiteId.value = 'all'
-  applyState(await FarmService.GetDashboardState())
+  applyState(await farmAdapter.getDashboardState())
 }
 </script>
 
@@ -484,9 +525,11 @@ const deleteSite = async (id: string) => {
       :active-vpns="state.active_vpns"
       :has-vpn-profiles="vpnProfiles.length > 0"
       :reconnecting-vpn="reconnectingVPN"
+      :show-logout="showLogout"
       @open-sites="activeTab = 'sites'"
       @reconnect-vpn="handleReconnectVPN"
       @toggle-theme="toggleTheme"
+      @logout="emit('logout')"
     />
 
     <!-- Баннер OTA-обновления -->
